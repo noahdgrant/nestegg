@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 
 use crate::actions::{Action, Body, Event, ImportRow, TxnInput};
 use crate::error::{Error, Result};
-use crate::model::{Account, AccountKind, Posting, Transaction};
+use crate::model::{check_currency, Account, AccountKind, Posting, Transaction};
 use crate::schema;
 
 /// Who is making a change and how.
@@ -81,6 +81,8 @@ enum Inverse {
     DeleteTransaction { id: i64 },
     RestoreTransaction { transaction: Transaction },
     DeleteImportBatch { batch_id: i64 },
+    RestoreBookCurrency { currency: String, accounts: Vec<i64> },
+    RestorePrice { date: String, currency: String, rate: Option<f64> },
     RestoreModData {
         mod_id: String,
         collection: String,
@@ -233,6 +235,11 @@ impl Book {
 
     pub fn account(&self, id: i64) -> Result<Account> {
         load_account(&self.conn, id)
+    }
+
+    /// The book's currency, e.g. "CAD".
+    pub fn currency(&self) -> Result<String> {
+        book_currency(&self.conn)
     }
 
     pub fn uncategorized_id(&self) -> Result<i64> {
@@ -444,14 +451,19 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
             name,
             kind,
             parent_id,
+            currency,
         } => {
             let name = clean_name(name)?;
             if let Some(p) = parent_id {
                 load_account(conn, *p)?;
             }
+            let currency = match currency {
+                Some(c) => check_currency(c)?,
+                None => book_currency(conn)?,
+            };
             conn.execute(
-                "INSERT INTO accounts (name, kind, parent_id) VALUES (?1, ?2, ?3)",
-                params![name, kind.as_str(), parent_id],
+                "INSERT INTO accounts (name, kind, parent_id, currency) VALUES (?1, ?2, ?3, ?4)",
+                params![name, kind.as_str(), parent_id, currency],
             )?;
             let id = conn.last_insert_rowid();
             Ok((json!({ "id": id }), vec![Inverse::DeleteAccount { id }]))
@@ -564,6 +576,19 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
                 )));
             };
             let mut postings = before.postings.clone();
+            let old = load_account(conn, postings[i].account_id)?;
+            if old.currency != category.currency {
+                // Same worth in the book's currency, in the new account's currency.
+                let value = postings[i].value_cents.unwrap_or(postings[i].amount_cents);
+                if category.currency == book_currency(conn)? {
+                    postings[i].amount_cents = value;
+                    postings[i].value_cents = None;
+                } else {
+                    let rate = rate_for(conn, &category.currency, before.date)?;
+                    postings[i].amount_cents = (value as f64 / rate).round() as i64;
+                    postings[i].value_cents = Some(value);
+                }
+            }
             postings[i].account_id = *category_id;
             conn.execute("DELETE FROM postings WHERE transaction_id = ?1", [id])?;
             insert_postings(conn, *id, &postings)?;
@@ -579,6 +604,57 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
             parser,
             rows,
         } => import_rows(conn, *account_id, file_name, parser, rows, events),
+        Action::BookSetCurrency { currency } => {
+            let new = check_currency(currency)?;
+            let count: i64 = conn.query_row("SELECT COUNT(*) FROM transactions", [], |r| r.get(0))?;
+            if count > 0 {
+                return Err(Error::invalid(
+                    "the book's currency can only be set while it has no transactions",
+                ));
+            }
+            let old = book_currency(conn)?;
+            let mut stmt = conn.prepare("SELECT id FROM accounts WHERE currency = ?1")?;
+            let accounts = stmt
+                .query_map([&old], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            conn.execute("UPDATE accounts SET currency = ?1 WHERE currency = ?2", params![new, old])?;
+            conn.execute("UPDATE book_settings SET value = ?1 WHERE key = 'currency'", [&new])?;
+            Ok((
+                json!({ "currency": new }),
+                vec![Inverse::RestoreBookCurrency { currency: old, accounts }],
+            ))
+        }
+        Action::PriceSet { date, currency, rate } => {
+            let currency = check_currency(currency)?;
+            if currency == book_currency(conn)? {
+                return Err(Error::invalid(format!("{currency} is the book's currency; its rate is always 1")));
+            }
+            if !(rate.is_finite() && *rate > 0.0) {
+                return Err(Error::invalid(format!("rate must be a positive number, got {rate}")));
+            }
+            let date = date.to_string();
+            let before = price_get(conn, &date, &currency)?;
+            conn.execute(
+                "INSERT INTO prices (date, currency, rate) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (currency, date) DO UPDATE SET rate = excluded.rate",
+                params![date, currency, rate],
+            )?;
+            Ok((
+                json!({ "date": date, "currency": currency, "rate": rate }),
+                vec![Inverse::RestorePrice { date, currency, rate: before }],
+            ))
+        }
+        Action::PriceDelete { date, currency } => {
+            let currency = check_currency(currency)?;
+            let date = date.to_string();
+            let before = price_get(conn, &date, &currency)?
+                .ok_or_else(|| Error::not_found("price", format!("{currency} on {date}")))?;
+            conn.execute("DELETE FROM prices WHERE date = ?1 AND currency = ?2", params![date, currency])?;
+            Ok((
+                json!({ "date": date, "currency": currency }),
+                vec![Inverse::RestorePrice { date, currency, rate: Some(before) }],
+            ))
+        }
         Action::ModDataPut {
             mod_id,
             collection,
@@ -676,6 +752,7 @@ fn import_rows(
     )?;
     let batch_id = conn.last_insert_rowid();
     let uncategorized = uncategorized_id(conn)?;
+    let foreign = account.currency != book_currency(conn)?;
 
     let mut seen: std::collections::HashMap<String, usize> = Default::default();
     let mut created = Vec::new();
@@ -711,12 +788,25 @@ fn import_rows(
             params![row.date.to_string(), row.payee.trim(), row.memo, row_id],
         )?;
         let txn_id = conn.last_insert_rowid();
+        // A row in another currency is worth its amount at that day's rate.
+        let value = if foreign {
+            let rate = rate_for(conn, &account.currency, row.date)?;
+            Some((row.amount_cents as f64 * rate).round() as i64)
+        } else {
+            None
+        };
         insert_postings(
             conn,
             txn_id,
             &[
-                Posting { account_id, amount_cents: row.amount_cents, memo: None, cleared: false },
-                Posting { account_id: uncategorized, amount_cents: -row.amount_cents, memo: None, cleared: false },
+                Posting { account_id, amount_cents: row.amount_cents, value_cents: value, memo: None, cleared: false },
+                Posting {
+                    account_id: uncategorized,
+                    amount_cents: -value.unwrap_or(row.amount_cents),
+                    value_cents: None,
+                    memo: None,
+                    cleared: false,
+                },
             ],
         )?;
         conn.execute(
@@ -765,14 +855,18 @@ fn clean_name(name: &str) -> Result<String> {
     Ok(n.to_string())
 }
 
-/// Turn either input form into postings and check the ledger rules.
+/// Turn either input form into postings and check the ledger rules: values
+/// (amounts in the book's currency) sum to zero. A posting in another
+/// currency without a value gets one: the balancing figure when it's the only
+/// one missing, otherwise its amount at the nearest known rate.
 fn resolve_postings(conn: &Connection, input: &TxnInput) -> Result<Vec<Posting>> {
-    let postings = match input.body()? {
+    let mut postings = match input.body()? {
         Body::Postings(p) => p.to_vec(),
         Body::Simple {
             account_id,
             amount_cents,
             category_id,
+            category_amount_cents,
         } => {
             if amount_cents == 0 {
                 return Err(Error::invalid("amount cannot be zero"));
@@ -792,19 +886,43 @@ fn resolve_postings(conn: &Connection, input: &TxnInput) -> Result<Vec<Posting>>
                     account.kind.as_str()
                 )));
             }
+            let other = load_account(conn, category)?;
+            let other_amount = match category_amount_cents {
+                Some(c) if other.currency == account.currency && c != -amount_cents => {
+                    return Err(Error::invalid(
+                        "category_amount_cents is for transfers between currencies; both accounts are in the same one",
+                    ));
+                }
+                Some(c) => c,
+                None if other.currency != account.currency && other.currency != book_currency(conn)?
+                    && account.currency != book_currency(conn)? =>
+                {
+                    return Err(Error::invalid(format!(
+                        "'{}' is in {} and '{}' in {}; give category_amount_cents",
+                        account.name, account.currency, other.name, other.currency
+                    )));
+                }
+                None if other.currency != account.currency => {
+                    // One side is in the book's currency: the other side's
+                    // amount follows from the rate.
+                    let book = book_currency(conn)?;
+                    let (foreign, cents) = if account.currency == book {
+                        (&other.currency, -amount_cents)
+                    } else {
+                        (&account.currency, -amount_cents)
+                    };
+                    let rate = rate_for(conn, foreign, input.date)?;
+                    if account.currency == book {
+                        (cents as f64 / rate).round() as i64
+                    } else {
+                        (cents as f64 * rate).round() as i64
+                    }
+                }
+                None => -amount_cents,
+            };
             vec![
-                Posting {
-                    account_id,
-                    amount_cents,
-                    memo: None,
-                    cleared: false,
-                },
-                Posting {
-                    account_id: category,
-                    amount_cents: -amount_cents,
-                    memo: None,
-                    cleared: false,
-                },
+                Posting { account_id, amount_cents, value_cents: None, memo: None, cleared: false },
+                Posting { account_id: category, amount_cents: other_amount, value_cents: None, memo: None, cleared: false },
             ]
         }
     };
@@ -812,23 +930,111 @@ fn resolve_postings(conn: &Connection, input: &TxnInput) -> Result<Vec<Posting>>
     if postings.len() < 2 {
         return Err(Error::invalid("a transaction needs at least two postings"));
     }
-    let mut sum: i128 = 0;
-    for p in &postings {
-        sum += p.amount_cents as i128;
+    let book = book_currency(conn)?;
+    let mut missing = Vec::new();
+    for (i, p) in postings.iter_mut().enumerate() {
         let a = load_account(conn, p.account_id)?;
         if a.archived {
             return Err(Error::invalid(format!("account '{}' is archived", a.name)));
         }
+        if a.currency == book {
+            match p.value_cents {
+                Some(v) if v != p.amount_cents => {
+                    return Err(Error::invalid(format!(
+                        "'{}' is in the book's currency ({book}), so its value is its amount; leave value_cents out",
+                        a.name
+                    )));
+                }
+                _ => p.value_cents = None,
+            }
+        } else if let Some(v) = p.value_cents {
+            check_value(&a, p.amount_cents, v)?;
+        } else {
+            missing.push((i, a));
+        }
     }
+    let value = |p: &Posting| p.value_cents.unwrap_or(p.amount_cents) as i128;
+    match missing.len() {
+        0 => {}
+        1 => {
+            let (i, a) = &missing[0];
+            let others: i128 = postings.iter().enumerate().filter(|(j, _)| j != i).map(|(_, p)| value(p)).sum();
+            let v = i64::try_from(-others).map_err(|_| Error::invalid("amounts are too large"))?;
+            check_value(a, postings[*i].amount_cents, v)?;
+            postings[*i].value_cents = Some(v);
+        }
+        _ => {
+            for (i, a) in &missing {
+                let rate = rate_for(conn, &a.currency, input.date)?;
+                postings[*i].value_cents = Some((postings[*i].amount_cents as f64 * rate).round() as i64);
+            }
+            // Rounding each value can leave a cent or two over; the largest
+            // converted posting absorbs it.
+            let residual: i128 = postings.iter().map(value).sum();
+            if residual != 0 && residual.unsigned_abs() <= missing.len() as u128 {
+                let (i, _) = missing
+                    .iter()
+                    .max_by_key(|(i, _)| postings[*i].amount_cents.unsigned_abs())
+                    .unwrap();
+                let v = postings[*i].value_cents.unwrap() - residual as i64;
+                postings[*i].value_cents = Some(v);
+            }
+        }
+    }
+    let sum: i128 = postings.iter().map(value).sum();
     if sum != 0 {
-        return Err(Error::invalid(format!(
-            "postings must sum to zero; they sum to {sum} cents"
-        )));
+        return Err(Error::invalid(if postings.iter().any(|p| p.value_cents.is_some()) {
+            format!("postings must sum to zero in the book's currency ({book}); their values sum to {sum} cents")
+        } else {
+            format!("postings must sum to zero; they sum to {sum} cents")
+        }));
     }
     if postings.iter().all(|p| p.amount_cents == 0) {
         return Err(Error::invalid("all postings are zero"));
     }
     Ok(postings)
+}
+
+/// A value must go the same way as its amount.
+fn check_value(a: &Account, amount: i64, value: i64) -> Result<()> {
+    if amount.signum() != value.signum() {
+        return Err(Error::invalid(format!(
+            "'{}': {amount} cents of {} can't be worth {value} cents of the book's currency",
+            a.name, a.currency
+        )));
+    }
+    Ok(())
+}
+
+/// Book-currency units per unit of `currency`, from the rate nearest `date`
+/// (on or before it preferred).
+fn rate_for(conn: &Connection, currency: &str, date: NaiveDate) -> Result<f64> {
+    conn.query_row(
+        "SELECT rate FROM v_rates WHERE currency = ?1
+         ORDER BY date > ?2, abs(julianday(date) - julianday(?2)), date DESC LIMIT 1",
+        params![currency, date.to_string()],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| {
+        Error::invalid(format!(
+            "no exchange rate for {currency} is known; record one with price.set, e.g. {{\"date\":\"{date}\",\"currency\":\"{currency}\",\"rate\":1.35}}, or give value_cents"
+        ))
+    })
+}
+
+fn book_currency(conn: &Connection) -> Result<String> {
+    Ok(conn.query_row("SELECT value FROM book_settings WHERE key = 'currency'", [], |r| r.get(0))?)
+}
+
+fn price_get(conn: &Connection, date: &str, currency: &str) -> Result<Option<f64>> {
+    Ok(conn
+        .query_row(
+            "SELECT rate FROM prices WHERE date = ?1 AND currency = ?2",
+            params![date, currency],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 fn insert_transaction(
@@ -848,11 +1054,11 @@ fn insert_transaction(
 
 fn insert_postings(conn: &Connection, txn_id: i64, postings: &[Posting]) -> Result<()> {
     let mut stmt = conn.prepare(
-        "INSERT INTO postings (transaction_id, account_id, amount_cents, memo, cleared)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO postings (transaction_id, account_id, amount_cents, value_cents, memo, cleared)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
     for p in postings {
-        stmt.execute(params![txn_id, p.account_id, p.amount_cents, p.memo, p.cleared])?;
+        stmt.execute(params![txn_id, p.account_id, p.amount_cents, p.value_cents, p.memo, p.cleared])?;
     }
     Ok(())
 }
@@ -873,6 +1079,13 @@ fn apply_inverse(conn: &Connection, op: &Inverse) -> Result<()> {
             conn.execute("DELETE FROM accounts WHERE id = ?1", [id])?;
         }
         Inverse::RestoreAccount { account } => {
+            // Changes logged before currencies existed carry none.
+            if !account.currency.is_empty() {
+                conn.execute(
+                    "UPDATE accounts SET currency = ?1 WHERE id = ?2",
+                    params![account.currency, account.id],
+                )?;
+            }
             conn.execute(
                 "UPDATE accounts SET name = ?1, kind = ?2, parent_id = ?3, archived = ?4 WHERE id = ?5",
                 params![
@@ -884,6 +1097,24 @@ fn apply_inverse(conn: &Connection, op: &Inverse) -> Result<()> {
                 ],
             )?;
         }
+        Inverse::RestoreBookCurrency { currency, accounts } => {
+            conn.execute("UPDATE book_settings SET value = ?1 WHERE key = 'currency'", [currency])?;
+            for id in accounts {
+                conn.execute("UPDATE accounts SET currency = ?1 WHERE id = ?2", params![currency, id])?;
+            }
+        }
+        Inverse::RestorePrice { date, currency, rate } => match rate {
+            Some(r) => {
+                conn.execute(
+                    "INSERT INTO prices (date, currency, rate) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (currency, date) DO UPDATE SET rate = excluded.rate",
+                    params![date, currency, r],
+                )?;
+            }
+            None => {
+                conn.execute("DELETE FROM prices WHERE date = ?1 AND currency = ?2", params![date, currency])?;
+            }
+        },
         Inverse::DeleteTransaction { id } => {
             conn.execute("DELETE FROM transactions WHERE id = ?1", [id])?;
         }
@@ -1011,7 +1242,7 @@ fn uncategorized_id(conn: &Connection) -> Result<i64> {
 fn load_account(conn: &Connection, id: i64) -> Result<Account> {
     let row = conn
         .query_row(
-            "SELECT id, name, kind, parent_id, archived, system_key FROM accounts WHERE id = ?1",
+            "SELECT id, name, kind, parent_id, archived, system_key, currency FROM accounts WHERE id = ?1",
             [id],
             |r| {
                 Ok((
@@ -1021,6 +1252,7 @@ fn load_account(conn: &Connection, id: i64) -> Result<Account> {
                     r.get::<_, Option<i64>>(3)?,
                     r.get::<_, bool>(4)?,
                     r.get::<_, Option<String>>(5)?,
+                    r.get::<_, String>(6)?,
                 ))
             },
         )
@@ -1033,6 +1265,7 @@ fn load_account(conn: &Connection, id: i64) -> Result<Account> {
         parent_id: row.3,
         archived: row.4,
         system_key: row.5,
+        currency: row.6,
     })
 }
 
@@ -1055,7 +1288,7 @@ fn load_transaction(conn: &Connection, id: i64) -> Result<Transaction> {
     let date = NaiveDate::parse_from_str(&date, "%Y-%m-%d")
         .map_err(|e| Error::invalid(format!("bad stored date '{date}': {e}")))?;
     let mut stmt = conn.prepare(
-        "SELECT account_id, amount_cents, memo, cleared FROM postings
+        "SELECT account_id, amount_cents, memo, cleared, value_cents FROM postings
          WHERE transaction_id = ?1 ORDER BY id",
     )?;
     let postings = stmt
@@ -1065,6 +1298,7 @@ fn load_transaction(conn: &Connection, id: i64) -> Result<Transaction> {
                 amount_cents: r.get(1)?,
                 memo: r.get(2)?,
                 cleared: r.get(3)?,
+                value_cents: r.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

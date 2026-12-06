@@ -33,7 +33,7 @@ function niceScale(max) {
 async function load() {
   const rows = await nestegg.query(`
     SELECT substr(p.date, 1, 7) AS month, p.account_id AS category_id, p.account_name AS name,
-           a.path, a.system_key = 'uncategorized' AS uncategorized, SUM(p.amount_cents) AS cents
+           a.path, a.system_key = 'uncategorized' AS uncategorized, SUM(p.value_cents) AS cents
     FROM v_postings p JOIN v_accounts a ON a.id = p.account_id
     WHERE p.account_kind = 'expense'
     GROUP BY 1, 2 ORDER BY 1`);

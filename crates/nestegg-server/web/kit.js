@@ -16,7 +16,8 @@
 //   nestegg.onData(fn)                 called after any change to the book
 //   nestegg.toast(message, kind?)
 // Helpers: nestegg.el(tag, props, ...children), nestegg.svg(...) for SVG,
-//          nestegg.money(cents) (a span), nestegg.moneyText(cents),
+//          nestegg.money(cents, currency?) (a span), nestegg.moneyText(cents, currency?),
+//          nestegg.currency() (the book's currency code),
 //          nestegg.parseMoney(text), nestegg.sqlNumber(value),
 //          nestegg.accountLabels(accounts) (short unique names from paths)
 // Uncaught errors are shown to the user and listed by `nestegg check`.
@@ -155,9 +156,15 @@
   });
   window.addEventListener("resize", () => setTimeout(reportSize, 200));
 
-  const ready = call("hello").then((r) => {
-    state = r?.state || {};
-  });
+  let bookCurrency = "USD";
+  const ready = call("hello")
+    .then((r) => {
+      state = r?.state || {};
+      return call("query", { sql: "SELECT currency FROM v_book" });
+    })
+    .then((rows) => {
+      if (rows?.[0]?.currency) bookCurrency = rows[0].currency;
+    });
 
   /** Build an element. props: class, text, on<event>, or any attribute. */
   function el(tag, props = {}, ...children) {
@@ -197,16 +204,33 @@
 
   const number = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  /** "$1,234.56" / "−$12.00" as text. */
-  function moneyText(cents) {
+  const symbols = new Map();
+  /** The book's currency as its symbol ("$", "€"); others by code ("USD "). */
+  function prefix(currency) {
+    if (currency !== bookCurrency) return `${currency} `;
+    if (!symbols.has(currency)) {
+      let sym = "$";
+      try {
+        sym = new Intl.NumberFormat(undefined, { style: "currency", currency, currencyDisplay: "narrowSymbol" })
+          .formatToParts(0)
+          .find((p) => p.type === "currency").value;
+      } catch {}
+      symbols.set(currency, sym);
+    }
+    return symbols.get(currency);
+  }
+
+  /** "$1,234.56" / "−$12.00" as text; another currency than the book's by
+   * code: "USD 1,234.56". */
+  function moneyText(cents, currency = bookCurrency) {
     const n = Number(cents) || 0;
-    return (n < 0 ? "−$" : "$") + number.format(Math.abs(n) / 100);
+    return (n < 0 ? "−" : "") + prefix(currency || bookCurrency) + number.format(Math.abs(n) / 100);
   }
 
   /** moneyText in a span with class "amount" (+ "neg" when negative). */
-  function money(cents) {
+  function money(cents, currency) {
     const n = Number(cents) || 0;
-    return el("span", { class: n < 0 ? "amount neg" : "amount" }, moneyText(n));
+    return el("span", { class: n < 0 ? "amount neg" : "amount" }, moneyText(n, currency));
   }
 
   /** Parse "12.34" / "-12" / "(5.00)" into integer cents, or null. */
@@ -276,5 +300,7 @@
     parseMoney,
     sqlNumber,
     accountLabels,
+    /** The book's currency code, e.g. "CAD" (after `ready`). */
+    currency: () => bookCurrency,
   });
 })();

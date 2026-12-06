@@ -128,7 +128,7 @@ async function renderReview() {
       {},
       el("td", { class: "muted" }, item.date),
       el("td", {}, item.payee, el("div", { class: "muted" }, item.account_name)),
-      el("td", { class: "num" }, money(item.amount_cents)),
+      el("td", { class: "num" }, money(item.amount_cents, item.currency)),
       el("td", {}, picker),
       el(
         "td",

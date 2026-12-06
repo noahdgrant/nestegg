@@ -19,6 +19,7 @@ Nestegg is a household finance app. A small core keeps the book (accounts, trans
 - `nestegg check` can't see how a page looks; `nestegg screenshot <page>` can. Look at every page you create or change, in both themes, before you report back.
 - Default mods are copied into the config folder, and when Nestegg starts it updates the ones nobody edited to its newest version and adds new default pages to the layout. Editing a default mod in place is safe and lasting: an edited mod is never overwritten, but it stops getting Nestegg's updates. `nestegg update` lists the default mods it kept and why. Replace one with Nestegg's version only when the user asks: `nestegg update --force <mod>` backs up their copy first. A default mod or page someone removed stays removed. `"auto_update_defaults": false` in `settings.json` in the config folder turns off the updates at startup.
 - Money out of a bank account is negative in `v_transactions.amount_cents` (the bank account's side) and positive on expense accounts in `v_postings`. Uncategorized transactions sit in the expense account with `system_key = 'uncategorized'` in `v_accounts`.
+- Currencies: the book has one (`v_book.currency`), and an account can hold another (`v_accounts.currency`). `amount_cents` is always in the account's currency; `value_cents` (in `v_postings` and `v_transactions`) is the same posting in the book's currency, and transactions balance on values. Total or compare money across accounts with `value_cents`, or `book_cents` for balances (`v_balances`, at the latest rate); show an account's own amounts with `nestegg.money(cents, currency)`. When a posting in another currency has no value, Nestegg uses the nearest rate in `v_rates` (from `price.set` and from transfers between currencies) and errors if there is none. Between a CAD and a USD account, give both sides: `category_amount_cents` in the simple form.
 
 ## Commands
 
@@ -34,7 +35,7 @@ Nestegg is a household finance app. A small core keeps the book (accounts, trans
 | `nestegg undo [--change <id> \| --undo-group <id>]` | Undo the last change's group, one change, or a group. |
 | `nestegg mods` / `nestegg check` | List mods / check mods and layout load. |
 | `nestegg screenshot [page] [--theme light\|dark\|both] [--width 1280 --height 800] [--state k=v] [--click TEXT] [--steps '<json>']` | Render a layout page in a headless Chrome, Chromium or Edge and save PNGs (paths in the output), with any script errors and any region whose content doesn't fit its frame. The app need not be running. Use `--width 390 --height 844` for a phone. Steps: see Screenshots below. |
-| `nestegg import-gnucash <file> [--dry-run]` | Import a GnuCash book (XML, compressed or not) into a new, empty book: accounts with their tree, transactions, cleared status. Checks every balance against GnuCash and saves nothing if one differs. One group, so one undo removes it. |
+| `nestegg import-gnucash <file> [--dry-run]` | Import a GnuCash book (XML, compressed or not) into a new, empty book: accounts with their tree and currencies, transactions, cleared status, exchange rates. Checks every balance against GnuCash and saves nothing if one differs. One group, so one undo removes it. |
 | `nestegg update [--force <mod>]` | Install new default mods, update default mods nobody edited, add new default pages, and list the edited default mods it kept. Also runs when Nestegg starts. |
 | `nestegg serve` | Start the app at http://127.0.0.1:7420/. |
 
@@ -130,7 +131,7 @@ In the page script, `await nestegg.ready`, then:
 | `nestegg.toast(message, kind?)` | `kind` `error` shows it in red. |
 | `nestegg.el(tag, props, ...children)` | Build HTML elements. Props: `class`, `text`, `value`, `on<event>` listeners (`onclick`); anything else, `style` included, becomes an attribute. |
 | `nestegg.svg(tag, props, ...children)` | The same for SVG elements, for charts. |
-| `nestegg.moneyText(cents)` | `"$1,234.56"` or `"−$12.00"`. |
+| `nestegg.moneyText(cents, currency?)` | `"$1,234.56"` or `"−$12.00"` in the book's currency; pass an account's `currency` for amounts in another: `"USD 1,234.56"`. `nestegg.money(...)` is the same in a span. `nestegg.currency()` is the book's code. |
 | `nestegg.accountLabels(rows)` | Map from account id to a short label that tells same-named accounts apart (`"Interest › Chequing"`). Rows need `id` and `path` from `v_accounts`. Use it wherever accounts are listed or picked. |
 | `nestegg.money(cents)` | That text in a `<span class="amount">` (red when negative). |
 | `nestegg.parseMoney(text)` | `"12.34"`, `"-12"`, `"(5.00)"` to cents, or `null`. |
@@ -188,7 +189,7 @@ nestegg screenshot accounts --steps '[
 ## Recipes
 
 - **A chart.** Make a mod with `kinds: ["view"]` and a `ui` page that queries a view and draws inline SVG with `nestegg.svg` and the `--series-*` colors. Add it to a page in the layout. Redraw in `nestegg.onData`. Spending by month and category:
-  `SELECT substr(p.date, 1, 7) AS month, p.account_name AS category, a.system_key = 'uncategorized' AS uncategorized, SUM(p.amount_cents) AS cents FROM v_postings p JOIN v_accounts a ON a.id = p.account_id WHERE p.account_kind = 'expense' GROUP BY 1, 2, 3 ORDER BY 1, 2`
+  `SELECT substr(p.date, 1, 7) AS month, p.account_name AS category, a.system_key = 'uncategorized' AS uncategorized, SUM(p.value_cents) AS cents FROM v_postings p JOIN v_accounts a ON a.id = p.account_id WHERE p.account_kind = 'expense' GROUP BY 1, 2, 3 ORDER BY 1, 2`
   Size the chart in pixels from its container's width and a fixed height, and redraw on resize; an SVG scaled by `viewBox` to the frame's width blows up its text.
 - **Categorize transactions.** For imported transactions waiting for review, use `nestegg run import-review approve '{"items":[{"transaction_id":1,"category_id":3}, ...]}'`, which sets categories and clears them from the queue in one command. For anything else, `nestegg action transaction.set_category '{"id":..,"category_id":..}'`. Pass your group either way.
 - **A new classifier.** Make a mod that listens to `transaction.imported`, stores suggestions with `nestegg.db.put`, publishes them as a view and `provides` the `suggestions` interface with columns `transaction_id, category_id, category_name, confidence, reason`. The review queue picks the most confident suggestion across classifiers.

@@ -31,7 +31,7 @@ async function render() {
   }
   const id = sqlNumber(accountId);
   const [account] = await nestegg.query(
-    `SELECT account_id, account_name, kind, balance_cents FROM v_balances WHERE account_id = ${id}`,
+    `SELECT account_id, account_name, kind, balance_cents, currency FROM v_balances WHERE account_id = ${id}`,
   );
   if (!account) {
     app.replaceChildren(el("div", { class: "empty" }, "That account no longer exists."));
@@ -72,7 +72,7 @@ async function render() {
     "div",
     { class: "row" },
     el("h2", {}, account.account_name),
-    money(account.kind === "liability" ? -account.balance_cents : account.balance_cents),
+    money(account.kind === "liability" ? -account.balance_cents : account.balance_cents, account.currency),
     el("span", { class: "spacer" }),
     search,
   );
@@ -84,8 +84,8 @@ async function render() {
       el("td", { class: "muted" }, t.date),
       el("td", {}, t.payee || el("span", { class: "muted" }, "(no payee)")),
       el("td", {}, categoryCell(t, accounts, account.account_id)),
-      el("td", { class: "num" }, money(t.amount_cents)),
-      el("td", { class: "num muted" }, money(t.balance)),
+      el("td", { class: "num" }, money(t.amount_cents, account.currency)),
+      el("td", { class: "num muted" }, money(t.balance, account.currency)),
       el(
         "td",
         {},

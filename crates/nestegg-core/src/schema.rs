@@ -3,7 +3,116 @@ use rusqlite::Connection;
 use crate::error::Result;
 
 /// Ordered migrations; index + 1 is the schema version stored in `user_version`.
-const MIGRATIONS: &[&str] = &[V1, V2, V3];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
+
+/// Currencies. The book has one currency, which transactions balance in and
+/// reports use. An account can hold another currency: its postings' amounts
+/// are in that currency and each also carries `value_cents`, its worth in the
+/// book's currency (NULL when the account is in the book's currency, where
+/// the value is the amount). Rates come from `prices` and from transactions
+/// that moved money between currencies.
+const V4: &str = r#"
+CREATE TABLE book_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO book_settings (key, value) VALUES ('currency', 'USD');
+
+ALTER TABLE accounts ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD';
+ALTER TABLE postings ADD COLUMN value_cents INTEGER;
+
+-- How many cents of the book's currency one cent of `currency` was worth.
+CREATE TABLE prices (
+    date      TEXT NOT NULL,
+    currency  TEXT NOT NULL,
+    rate      REAL NOT NULL CHECK (rate > 0),
+    PRIMARY KEY (currency, date)
+);
+
+DROP VIEW v_accounts;
+DROP VIEW v_postings;
+DROP VIEW v_balances;
+DROP VIEW v_transactions;
+
+CREATE VIEW v_book AS
+SELECT (SELECT value FROM book_settings WHERE key = 'currency') AS currency;
+
+CREATE VIEW v_accounts AS
+WITH RECURSIVE tree(id, path) AS (
+    SELECT id, name FROM accounts WHERE parent_id IS NULL
+    UNION ALL
+    SELECT a.id, tree.path || ':' || a.name FROM accounts a JOIN tree ON a.parent_id = tree.id
+)
+SELECT a.id, a.name, a.kind, a.parent_id, a.archived, a.system_key, COALESCE(tree.path, a.name) AS path,
+       a.currency
+FROM accounts a LEFT JOIN tree ON tree.id = a.id;
+
+-- amount_cents is in the account's currency; value_cents in the book's.
+CREATE VIEW v_postings AS
+SELECT p.id AS posting_id, p.transaction_id, t.date, t.payee, t.memo AS transaction_memo,
+       p.account_id, a.name AS account_name, a.kind AS account_kind,
+       p.amount_cents, p.memo, p.cleared,
+       a.currency, COALESCE(p.value_cents, p.amount_cents) AS value_cents
+FROM postings p
+JOIN transactions t ON t.id = p.transaction_id
+JOIN accounts a ON a.id = p.account_id;
+
+-- Rates in book-currency cents per cent of `currency`: set ones, and the
+-- rates money was actually exchanged at, from transfers between an account
+-- in the book's currency and one in another (values Nestegg worked out from
+-- a rate don't count, or rounding would feed back into later rates).
+CREATE VIEW v_rates AS
+SELECT date, currency, rate, 'price' AS source FROM prices
+UNION ALL
+SELECT t.date, a.currency, CAST(p.value_cents AS REAL) / p.amount_cents, 'transaction'
+FROM postings p
+JOIN transactions t ON t.id = p.transaction_id
+JOIN accounts a ON a.id = p.account_id AND a.kind IN ('asset', 'liability')
+WHERE p.value_cents IS NOT NULL AND p.amount_cents <> 0 AND p.value_cents <> 0
+  AND EXISTS (
+    SELECT 1 FROM postings q JOIN accounts qa ON qa.id = q.account_id
+    WHERE q.transaction_id = p.transaction_id AND q.value_cents IS NULL
+      AND qa.kind IN ('asset', 'liability')
+  );
+
+-- balance_cents is in the account's currency; book_cents is that balance in
+-- the book's currency at the latest rate (NULL if no rate is known).
+CREATE VIEW v_balances AS
+SELECT a.id AS account_id, a.name AS account_name, a.kind, a.archived,
+       COALESCE(SUM(p.amount_cents), 0) AS balance_cents,
+       a.currency,
+       CASE WHEN a.currency = (SELECT currency FROM v_book) THEN COALESCE(SUM(p.amount_cents), 0)
+            ELSE CAST(ROUND(COALESCE(SUM(p.amount_cents), 0) *
+                 (SELECT r.rate FROM v_rates r WHERE r.currency = a.currency ORDER BY r.date DESC LIMIT 1)) AS INTEGER)
+       END AS book_cents
+FROM accounts a
+LEFT JOIN postings p ON p.account_id = a.id
+GROUP BY a.id;
+
+-- Simple mode: one row per posting on an asset or liability account, with the
+-- other side shown as the category. Transfers appear in both accounts.
+-- amount_cents is in the account's currency, value_cents in the book's.
+CREATE VIEW v_transactions AS
+SELECT t.id AS transaction_id, t.date, t.payee, t.memo,
+       p.account_id, a.name AS account_name,
+       p.amount_cents, p.cleared,
+       CASE WHEN o.n = 1 THEN o.other_id END AS category_id,
+       CASE WHEN o.n = 1 THEN o.other_name ELSE 'Split' END AS category_name,
+       CASE WHEN o.n = 1 AND o.other_kind IN ('asset','liability') THEN 1 ELSE 0 END AS is_transfer,
+       t.import_row_id,
+       a.currency, COALESCE(p.value_cents, p.amount_cents) AS value_cents
+FROM postings p
+JOIN transactions t ON t.id = p.transaction_id
+JOIN accounts a ON a.id = p.account_id AND a.kind IN ('asset','liability')
+JOIN (
+    SELECT x.id AS posting_id,
+           COUNT(y.id) AS n,
+           MIN(y.account_id) AS other_id,
+           MIN(ya.name) AS other_name,
+           MIN(ya.kind) AS other_kind
+    FROM postings x
+    JOIN postings y ON y.transaction_id = x.transaction_id AND y.id <> x.id
+    JOIN accounts ya ON ya.id = y.account_id
+    GROUP BY x.id
+) o ON o.posting_id = p.id;
+"#;
 
 /// v_accounts gains `path`: the names from the top account down, joined by
 /// ":" (Expenses:Food:Groceries), so same-named accounts can be told apart.

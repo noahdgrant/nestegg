@@ -1,7 +1,7 @@
 // Accounts sidebar: balances by group; clicking an account selects it for
 // every region on the page (state "account_id").
 "use strict";
-const { el, money } = nestegg;
+const { el, money, moneyText } = nestegg;
 
 // Show balances the way people think of them: what you have, what you owe,
 // what came in, what went out.
@@ -40,7 +40,10 @@ function tree(rows) {
   const sum = (n) => {
     n.children.sort((a, b) => a.account_name.localeCompare(b.account_name));
     for (const c of n.children) sum(c);
-    n.total = n.balance_cents + n.children.reduce((s, c) => s + c.total, 0);
+    // Totals are in the book's currency; an account in another currency counts
+    // at the latest rate (book_cents), or not at all when no rate is known.
+    n.total = (n.book_cents ?? 0) + n.children.reduce((s, c) => s + c.total, 0);
+    n.unpriced = (n.book_cents === null ? 1 : 0) + n.children.reduce((s, c) => s + c.unpriced, 0);
     n.used = n.postings + n.children.reduce((s, c) => s + c.used, 0);
   };
   roots.forEach(sum);
@@ -56,7 +59,8 @@ function tree(rows) {
 
 async function render() {
   const rows = await nestegg.query(`
-    SELECT b.account_id, b.account_name, b.kind, b.balance_cents, a.parent_id, a.system_key,
+    SELECT b.account_id, b.account_name, b.kind, b.balance_cents, b.currency, b.book_cents,
+           a.parent_id, a.system_key,
            (SELECT COUNT(*) FROM v_postings p WHERE p.account_id = b.account_id) AS postings
     FROM v_balances b JOIN v_accounts a ON a.id = b.account_id
     WHERE b.archived = 0`);
@@ -65,7 +69,8 @@ async function render() {
   const sections = GROUPS.map((g) => {
     const items = rows.filter((r) => r.kind === g.kind);
     if (items.length === 0 && g.collapsed) return null;
-    const total = items.reduce((s, r) => s + r.balance_cents, 0) * g.sign;
+    const total = items.reduce((s, r) => s + (r.book_cents ?? 0), 0) * g.sign;
+    const unpriced = items.filter((r) => r.book_cents === null).map((r) => r.account_name);
     const selectable = g.kind === "asset" || g.kind === "liability";
     // Income and spending categories never used are hidden unless asked for;
     // bank accounts always show, so a new one appears as soon as it's added.
@@ -108,7 +113,16 @@ async function render() {
               },
               el("span", { class: isFolder ? "folder" : "" }, n.account_name),
               el("span", { class: "spacer" }),
-              money((isFolder ? n.total : n.balance_cents) * g.sign),
+              isFolder
+                ? money(n.total * g.sign)
+                : el(
+                    "span",
+                    // Another currency: its own amount, its worth in the book's on hover.
+                    n.currency !== nestegg.currency()
+                      ? { title: n.book_cents === null ? `No ${n.currency} rate known` : `≈ ${moneyText(n.book_cents * g.sign)}` }
+                      : {},
+                    money(n.balance_cents * g.sign, n.currency),
+                  ),
             ),
           ),
         ),
@@ -117,7 +131,13 @@ async function render() {
     };
     tree(items).forEach((n) => walk(n, 0));
     const list = el("ul", { class: "list" }, lines);
-    const head = el("div", { class: "row" }, el("h3", {}, g.title), el("span", { class: "spacer" }), money(total));
+    const head = el(
+      "div",
+      { class: "row" },
+      el("h3", {}, g.title),
+      el("span", { class: "spacer" }),
+      el("span", unpriced.length ? { title: `Leaves out ${unpriced.join(", ")}: no exchange rate known` } : {}, money(total), unpriced.length ? "*" : ""),
+    );
     if (g.collapsed) {
       return el("details", { open: openSections.has(g.kind), ontoggle: (e) => remember(g.kind, e.target.open) }, el("summary", {}, head), list);
     }
@@ -150,6 +170,14 @@ function addForm() {
     el("option", { value: "expense" }, "Spending category"),
     el("option", { value: "income" }, "Income category"),
   );
+  const currency = el("input", {
+    "aria-label": "Currency",
+    placeholder: nestegg.currency(),
+    title: `Leave empty for ${nestegg.currency()}; or a code such as USD`,
+    maxlength: 3,
+    size: 4,
+    style: "width:5em;text-transform:uppercase",
+  });
   const form = el(
     "form",
     {
@@ -157,7 +185,8 @@ function addForm() {
       onsubmit: async (e) => {
         e.preventDefault();
         try {
-          await nestegg.action("account.create", { name: name.value, kind: kind.value });
+          const code = currency.value.trim().toUpperCase();
+          await nestegg.action("account.create", { name: name.value, kind: kind.value, currency: code || null });
           nestegg.toast(`Added ${name.value}`);
         } catch (err) {
           nestegg.toast(err.message, "error");
@@ -165,7 +194,7 @@ function addForm() {
       },
     },
     name,
-    el("div", { class: "row" }, kind, el("button", { class: "btn primary", type: "submit" }, "Add")),
+    el("div", { class: "row" }, kind, currency, el("button", { class: "btn primary", type: "submit" }, "Add")),
   );
   return el("details", {}, el("summary", { class: "muted" }, "Add account or category"), form);
 }

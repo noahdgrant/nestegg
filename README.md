@@ -20,6 +20,11 @@ Working today (milestones 1 to 6):
 
 - Accounts and double-entry transactions; the core rejects postings that don't sum to zero.
 - Simple form (account, amount, category) or detailed postings; no category means Uncategorized.
+- Currencies: the book has one (`nestegg action book.set_currency '{"currency":"CAD"}'` while it's
+  empty), and any account can hold another. Amounts stay in the account's currency; each posting
+  in another currency also records its worth in the book's, and transactions balance on that.
+  Rates come from transfers between currencies and `price.set`; reports and totals are in the
+  book's currency.
 - Every change is logged with its inverse. Undo works on the last change, one change, or a group.
   Each CLI command is one group, so undoing an import also undoes what mods did in reaction.
 - CSV import with duplicate detection (bank id when present, otherwise date + amount + payee +
@@ -71,7 +76,8 @@ nestegg import-gnucash ~/HouseholdFinances.gnucash
 Reads GnuCash's XML book (the default format, compressed or not) into a new book: the account
 tree, transactions and cleared status. GnuCash's Imbalance account becomes Uncategorized, hidden
 accounts are archived, and every balance is checked against GnuCash; if any differs, nothing is
-saved. Not imported: other currencies, investments (stock and mutual fund accounts), scheduled
+saved. Accounts in other currencies come across with their amounts, and GnuCash's exchange
+rates with them. Not imported: investments (stock and mutual fund accounts), scheduled
 transactions, budgets and business records; the report lists what was skipped. SQLite books need
 to be saved as XML first (File > Save As).
 

@@ -13,8 +13,20 @@ pub struct GnuCash {
     pub budgets: Vec<String>,
     pub empty_budgets: usize,
     pub scheduled: usize,
-    pub prices: usize,
+    /// Exchange rates between currencies (stock prices are left out).
+    pub prices: Vec<Price>,
+    /// Prices of stocks and funds, which aren't imported.
+    pub other_prices: usize,
     pub business: usize,
+}
+
+/// One unit of `commodity` was worth `value` of `currency` on `date`.
+#[derive(Debug, Clone)]
+pub struct Price {
+    pub date: String,
+    pub commodity: String,
+    pub currency: String,
+    pub value: (i64, i64),
 }
 
 #[derive(Debug, Clone)]
@@ -192,6 +204,22 @@ pub fn read(xml: &str) -> Result<GnuCash> {
             empty_budgets += 1;
         }
     }
+    let mut prices = Vec::new();
+    let mut other_prices = 0;
+    if let Some(db) = child(&book, "gnc", "pricedb") {
+        for p in db.children().filter(|c| c.is_element() && c.tag_name().name() == "price") {
+            let cmdty = commodity(&p, "price", "commodity");
+            let currency = commodity(&p, "price", "currency");
+            let date = child(&p, "price", "time").and_then(|t| text(&t, "ts", "date")).map(|d| d.chars().take(10).collect());
+            let value = text(&p, "price", "value").and_then(|v| numeric(&v).ok());
+            match (date, value) {
+                (Some(date), Some(value)) if !cmdty.contains(':') && !currency.contains(':') => {
+                    prices.push(Price { date, commodity: cmdty, currency, value })
+                }
+                _ => other_prices += 1,
+            }
+        }
+    }
     let business = book
         .children()
         .filter(|c| c.is_element() && c.tag_name().name().starts_with("Gnc"))
@@ -203,7 +231,8 @@ pub fn read(xml: &str) -> Result<GnuCash> {
         budgets,
         empty_budgets,
         scheduled: children(&book, "gnc", "schedxaction").count(),
-        prices: child(&book, "gnc", "pricedb").map(|p| p.children().filter(|c| c.is_element()).count()).unwrap_or(0),
+        prices,
+        other_prices,
         business,
     })
 }

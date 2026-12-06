@@ -81,7 +81,7 @@ mod.commands.summary = ({ month }) => {
   const rows = nestegg.query(`
     SELECT a.id AS category_id, a.name, a.path, a.system_key,
            b.kind, b.value, b.amount_cents,
-           COALESCE((SELECT SUM(p.amount_cents) FROM v_postings p
+           COALESCE((SELECT SUM(p.value_cents) FROM v_postings p
                      WHERE p.account_id = a.id AND substr(p.date, 1, 7) = '${month}'), 0) AS spent_cents,
            EXISTS (SELECT 1 FROM v_postings p WHERE p.account_id = a.id) AS used
     FROM v_accounts a
@@ -139,7 +139,7 @@ function income_settings(month) {
 
 function incomeIn(month) {
   const [r] = nestegg.query(`
-    SELECT COALESCE(-SUM(amount_cents), 0) AS cents FROM v_postings
+    SELECT COALESCE(-SUM(value_cents), 0) AS cents FROM v_postings
     WHERE account_kind = 'income' AND substr(date, 1, 7) = '${checkMonth(month)}'`);
   return r.cents;
 }

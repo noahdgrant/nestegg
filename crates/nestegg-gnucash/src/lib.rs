@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 pub mod read;
 
-pub use read::{read, Account, GnuCash, Split, Txn};
+pub use read::{read, Account, GnuCash, Price, Split, Txn};
 
 /// What the import did, or would do for a dry run.
 #[derive(Serialize, Debug)]
@@ -24,6 +24,9 @@ pub struct Report {
     pub first_date: Option<String>,
     pub last_date: Option<String>,
     pub accounts_created: usize,
+    /// Accounts in other currencies than the book's, by currency.
+    pub foreign_accounts: BTreeMap<String, usize>,
+    pub rates_imported: usize,
     pub accounts_archived: Vec<String>,
     pub transactions_created: usize,
     pub cleared_postings: usize,
@@ -98,6 +101,7 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
     let uncategorized = book.query("SELECT id FROM v_accounts WHERE system_key = 'uncategorized'")?.rows[0]["id"]
         .as_i64()
         .ok_or_else(|| anyhow!("the book has no Uncategorized account"))?;
+    let book_currency = g.currency.clone();
 
     let by_guid: HashMap<&str, &Account> = g.accounts.iter().map(|a| (a.guid.as_str(), a)).collect();
     let root = g.accounts.iter().find(|a| a.kind == "ROOT").map(|a| a.guid.as_str());
@@ -132,8 +136,9 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
         }
         let why = match kind(&a.kind) {
             None => Some(format!("{} accounts aren't supported", a.kind)),
-            Some(_) if a.commodity != g.currency => {
-                Some(format!("in {}; a Nestegg book has one currency ({})", a.commodity, g.currency))
+            // A commodity that isn't a currency (a stock) is "space:id".
+            Some(_) if a.commodity.contains(':') || nestegg_core::check_currency(&a.commodity).is_err() => {
+                Some(format!("holds {}, which isn't a currency", a.commodity))
             }
             Some(_) => None,
         };
@@ -143,33 +148,81 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
             None => importable.push(a),
         }
     }
+    let mut foreign_accounts = BTreeMap::new();
+    for a in &importable {
+        if a.commodity != book_currency {
+            *foreign_accounts.entry(a.commodity.clone()).or_insert(0) += 1;
+        }
+    }
+
+    // Exchange rates: GnuCash prices between the book's currency and another.
+    let mut rates: BTreeMap<(String, String), f64> = BTreeMap::new(); // (currency, date) -> rate
+    for p in &g.prices {
+        let v = p.value.0 as f64 / p.value.1 as f64;
+        if v <= 0.0 || !v.is_finite() {
+            continue;
+        }
+        if p.currency == book_currency && p.commodity != book_currency {
+            rates.insert((p.commodity.clone(), p.date.clone()), v);
+        } else if p.commodity == book_currency && p.currency != book_currency {
+            rates.insert((p.currency.clone(), p.date.clone()), 1.0 / v);
+        }
+    }
+
     let mut notes = Vec::new();
-    let mut txns = Vec::new(); // (date, payee, memo, postings)
+    // (date, payee, memo, postings: (account guid, amount, value, memo, cleared))
+    type Posting = (String, i64, Option<i64>, Option<String>, bool);
+    let mut txns: Vec<(String, String, Option<String>, Vec<Posting>)> = Vec::new();
     let mut uncategorized_txns = 0;
     let mut cleared = 0;
     let suspense = |guid: &str| by_guid.get(guid).is_some_and(|a| is_suspense(a, root));
+    let currency_of = |guid: &str| -> String {
+        if suspense(guid) {
+            return book_currency.clone(); // becomes Uncategorized, in the book's currency
+        }
+        by_guid.get(guid).map(|a| a.commodity.clone()).unwrap_or_default()
+    };
     for t in &g.transactions {
         let what = || format!("transaction on {} \"{}\"", t.date, t.description.trim());
-        if t.currency != g.currency {
-            problems.push(format!("{}: in {}", what(), t.currency));
-            continue;
-        }
         let mut postings = Vec::new();
+        let mut ok = true;
         for s in &t.splits {
-            if s.value != s.quantity && cents(s.value.0, s.value.1, what).ok() != cents(s.quantity.0, s.quantity.1, what).ok() {
-                problems.push(format!("{}: a split's value and quantity differ (a currency or stock trade)", what()));
-                break;
-            }
-            let amount = match cents(s.value.0, s.value.1, what) {
-                Ok(c) => c,
-                Err(e) => {
+            let amount = cents(s.quantity.0, s.quantity.1, what);
+            let value = cents(s.value.0, s.value.1, what);
+            let (amount, value) = match (amount, value) {
+                (Ok(a), Ok(v)) => (a, v),
+                (Err(e), _) | (_, Err(e)) => {
                     problems.push(e.to_string());
+                    ok = false;
                     break;
                 }
             };
+            let acct = currency_of(&s.account);
+            // GnuCash: quantity is in the account's currency, value in the
+            // transaction's. Nestegg: amount in the account's, value in the book's.
+            let (amount, value) = if suspense(&s.account) {
+                if t.currency != book_currency {
+                    problems.push(format!(
+                        "{}: in {}, with a split in {}, which becomes Uncategorized in {book_currency}; give it a category in GnuCash first",
+                        what(), t.currency, path(&s.account)
+                    ));
+                    ok = false;
+                    break;
+                }
+                (value, None)
+            } else if acct == book_currency {
+                (amount, None)
+            } else if t.currency == book_currency {
+                (amount, Some(value))
+            } else {
+                (amount, None) // worked out from rates when imported
+            };
             let is_cleared = matches!(s.reconciled, 'c' | 'y');
             cleared += usize::from(is_cleared);
-            postings.push((s.account.clone(), amount, s.memo.clone(), is_cleared));
+            postings.push((s.account.clone(), amount, value, s.memo.clone(), is_cleared));
+        }
+        if !ok {
+            continue;
         }
         if postings.iter().all(|p| p.1 == 0) {
             notes.push(format!("{}: all amounts are zero; not imported", what()));
@@ -204,8 +257,8 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
     if g.scheduled > 0 {
         notes.push(format!("{} scheduled transactions were not imported", g.scheduled));
     }
-    if g.prices > 0 {
-        notes.push(format!("{} prices were not imported", g.prices));
+    if g.other_prices > 0 {
+        notes.push(format!("{} stock and fund prices were not imported", g.other_prices));
     }
     if g.business > 0 {
         notes.push(format!("{} business records (customers, invoices, ...) were not imported", g.business));
@@ -221,6 +274,12 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
             let action: Action = serde_json::from_value(v)?;
             Ok(book.apply(&ctx, action)?.result)
         };
+        if book.currency()? != book_currency {
+            apply(book, json!({"action": "book.set_currency", "currency": book_currency}))?;
+        }
+        for ((currency, date), rate) in &rates {
+            apply(book, json!({"action": "price.set", "date": date, "currency": currency, "rate": rate}))?;
+        }
         // Parents before children; an account whose parent was skipped goes
         // under the nearest imported ancestor.
         let mut ids: HashMap<String, i64> = HashMap::new();
@@ -247,7 +306,8 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
                     Some(None) => rest.push(a), // parent not created yet
                     other => {
                         let parent_id = other.flatten().copied();
-                        let r = apply(book, json!({"action": "account.create", "name": a.name, "kind": kind(&a.kind), "parent_id": parent_id}))?;
+                        let r = apply(book, json!({"action": "account.create", "name": a.name, "kind": kind(&a.kind),
+                            "parent_id": parent_id, "currency": a.commodity}))?;
                         let id = r["id"].as_i64().ok_or_else(|| anyhow!("account.create returned no id"))?;
                         ids.insert(a.guid.clone(), id);
                         accounts.insert(path(&a.guid), id);
@@ -268,8 +328,9 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
         for (date, payee, memo, postings) in &txns {
             let postings: Vec<Value> = postings
                 .iter()
-                .map(|(acct, cents, memo, cleared)| {
-                    Ok(json!({"account_id": id_of(acct)?, "amount_cents": cents, "memo": memo, "cleared": cleared}))
+                .map(|(acct, amount, value, memo, cleared)| {
+                    Ok(json!({"account_id": id_of(acct)?, "amount_cents": amount, "value_cents": value,
+                              "memo": memo, "cleared": cleared}))
                 })
                 .collect::<Result<_>>()?;
             apply(book, json!({"action": "transaction.create", "date": date, "payee": payee, "memo": memo, "postings": postings}))
@@ -284,12 +345,15 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
             }
         }
 
-        // Every balance must equal the sum of its GnuCash splits.
+        // Every balance, in its account's currency, must equal the sum of its
+        // GnuCash splits.
         let mut expected: HashMap<i64, i64> = HashMap::new();
         for t in &g.transactions {
             for s in &t.splits {
                 if let Ok(id) = id_of(&s.account) {
-                    *expected.entry(id).or_default() += cents(s.value.0, s.value.1, String::new).unwrap_or(0);
+                    // Suspense splits became Uncategorized at their value.
+                    let n = if suspense(&s.account) { s.value } else { s.quantity };
+                    *expected.entry(id).or_default() += cents(n.0, n.1, String::new).unwrap_or(0);
                 }
             }
         }
@@ -308,10 +372,12 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
         Ok(Report {
             dry_run,
             group: group.clone(),
-            currency: g.currency.clone(),
+            currency: book_currency.clone(),
             first_date: dates.first().map(|d| d.to_string()),
             last_date: dates.last().map(|d| d.to_string()),
             accounts_created: ids.len(),
+            foreign_accounts: foreign_accounts.clone(),
+            rates_imported: rates.len(),
             accounts_archived: archived,
             transactions_created: txns.len(),
             cleared_postings: cleared,
