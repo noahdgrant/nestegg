@@ -41,7 +41,7 @@ function pending() {
   if (ids.length === 0) return [];
   const sugg = suggestions();
   const rows = nestegg.query(`
-    SELECT t.transaction_id, t.date, t.payee, t.account_name, t.amount_cents,
+    SELECT t.transaction_id, t.date, t.payee, t.account_id, t.account_name, t.amount_cents,
            t.category_id, t.category_name,
            (a.system_key = 'uncategorized') AS uncategorized
     FROM v_transactions t

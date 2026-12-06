@@ -33,7 +33,7 @@ function niceScale(max) {
 async function load() {
   const rows = await nestegg.query(`
     SELECT substr(p.date, 1, 7) AS month, p.account_id AS category_id, p.account_name AS name,
-           a.system_key = 'uncategorized' AS uncategorized, SUM(p.amount_cents) AS cents
+           a.path, a.system_key = 'uncategorized' AS uncategorized, SUM(p.amount_cents) AS cents
     FROM v_postings p JOIN v_accounts a ON a.id = p.account_id
     WHERE p.account_kind = 'expense'
     GROUP BY 1, 2 ORDER BY 1`);
@@ -49,10 +49,13 @@ async function load() {
   // Categories by total spend, Uncategorized last; past 8, the rest are "Other".
   const totals = new Map();
   for (const r of shown) {
-    const t = totals.get(r.category_id) ?? { id: r.category_id, name: r.name, uncategorized: !!r.uncategorized, cents: 0 };
+    const t = totals.get(r.category_id) ?? { id: r.category_id, name: r.name, path: r.path, uncategorized: !!r.uncategorized, cents: 0 };
     t.cents += r.cents;
     totals.set(r.category_id, t);
   }
+  // Same-named categories (two "Wealthsimple"s) get enough path to tell apart.
+  const labels = nestegg.accountLabels([...totals.values()]);
+  for (const t of totals.values()) t.name = labels.get(t.id);
   let cats = [...totals.values()].sort((a, b) => a.uncategorized - b.uncategorized || b.cents - a.cents);
   const other = cats.length > SLOTS ? cats.slice(SLOTS - 1) : [];
   if (other.length) {

@@ -15,6 +15,10 @@ function category(id) {
   if (!Number.isInteger(n)) throw new Error(`category_id must be a number, got ${JSON.stringify(id)}`);
   const [row] = nestegg.query(`SELECT id, name, kind, system_key FROM v_accounts WHERE id = ${n}`);
   if (!row) throw new Error(`no category ${n}`);
+  const [folder] = nestegg.query(`
+    SELECT 1 AS yes FROM v_accounts c WHERE c.parent_id = ${n} AND c.archived = 0
+      AND NOT EXISTS (SELECT 1 FROM v_postings p WHERE p.account_id = ${n})`);
+  if (folder && row.kind === "expense") throw new Error(`${row.name} holds other categories; budget those instead`);
   if (row.kind !== "expense") throw new Error(`${row.name} is ${row.kind === "income" || row.kind === "asset" || row.kind === "equity" ? "an" : "a"} ${row.kind} account; budgets are for spending categories`);
   return row;
 }
@@ -75,14 +79,19 @@ mod.commands.clear_income = ({ month }) => {
 mod.commands.summary = ({ month }) => {
   month = checkMonth(month);
   const rows = nestegg.query(`
-    SELECT a.id AS category_id, a.name, a.system_key,
+    SELECT a.id AS category_id, a.name, a.path, a.system_key,
            b.kind, b.value, b.amount_cents,
            COALESCE((SELECT SUM(p.amount_cents) FROM v_postings p
-                     WHERE p.account_id = a.id AND substr(p.date, 1, 7) = '${month}'), 0) AS spent_cents
+                     WHERE p.account_id = a.id AND substr(p.date, 1, 7) = '${month}'), 0) AS spent_cents,
+           EXISTS (SELECT 1 FROM v_postings p WHERE p.account_id = a.id) AS used
     FROM v_accounts a
     LEFT JOIN budget_amounts b ON b.category_id = a.id AND b.month = '${month}'
     WHERE a.kind = 'expense' AND a.archived = 0
-    ORDER BY a.system_key IS NOT NULL, a.name`);
+      -- Folders (accounts with sub-accounts) aren't categories unless spending
+      -- was put on them directly.
+      AND (NOT EXISTS (SELECT 1 FROM v_accounts c WHERE c.parent_id = a.id AND c.archived = 0)
+           OR EXISTS (SELECT 1 FROM v_postings p WHERE p.account_id = a.id))
+    ORDER BY a.system_key IS NOT NULL, a.path`);
   const income = income_settings(month);
   const actual = incomeIn(month);
   const base_cents =
@@ -95,6 +104,8 @@ mod.commands.summary = ({ month }) => {
   const categories = rows.map((r) => ({
     category_id: r.category_id,
     name: r.name,
+    path: r.path,
+    used: !!r.used,
     uncategorized: r.system_key === "uncategorized",
     kind: r.kind ?? null,
     value: r.value ?? null,

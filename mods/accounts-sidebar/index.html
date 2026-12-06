@@ -3,6 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <link rel="stylesheet" href="/kit/kit.css" />
+    <style>
+      .tree-row { display: flex; align-items: center; gap: 2px; }
+      .tree-row button.item { flex: 1; width: auto; min-width: 0; }
+      .tree-row button.item span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .fold {
+        flex: none; width: 18px; padding: 0; border: 0; background: none;
+        color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
+      }
+      span.fold { cursor: default; }
+      .folder { font-weight: 600; }
+    </style>
   </head>
   <body>
     <div id="app" class="pad stack"></div>

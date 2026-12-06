@@ -1,0 +1,13 @@
+[package]
+name = "nestegg-gnucash"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+flate2 = "1.1.11"
+nestegg-core = { version = "0.1.0", path = "../nestegg-core" }
+roxmltree = "0.21.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.156"

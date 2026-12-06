@@ -5,12 +5,13 @@ const { el, money } = nestegg;
 const AUTO_APPROVE = 0.8;
 
 async function accounts() {
-  return nestegg.query("SELECT id, name, kind FROM v_accounts WHERE archived = 0 ORDER BY name");
+  return nestegg.query("SELECT id, name, kind, path FROM v_accounts WHERE archived = 0 ORDER BY path");
 }
 
 async function renderImport() {
   const all = await accounts();
   const banks = all.filter((a) => a.kind === "asset" || a.kind === "liability");
+  const labels = nestegg.accountLabels(all);
   const box = document.getElementById("import");
   if (banks.length === 0) {
     box.replaceChildren(el("h2", {}, "Import"), el("p", { class: "muted" }, "Add a bank account first (Accounts page)."));
@@ -19,7 +20,7 @@ async function renderImport() {
   const account = el(
     "select",
     { "aria-label": "Import into account" },
-    banks.map((a) => el("option", { value: a.id, selected: a.id === nestegg.state.get("account_id") }, a.name)),
+    banks.map((a) => el("option", { value: a.id, selected: a.id === nestegg.state.get("account_id") }, labels.get(a.id))),
   );
   const file = el("input", { type: "file", accept: ".csv,text/csv", "aria-label": "Bank file" });
   const mapping = el("textarea", {
@@ -75,13 +76,14 @@ async function renderImport() {
 
 function categoryPicker(item, all) {
   const chosen = item.uncategorized ? item.suggestion?.category_id : item.category_id;
+  const labels = nestegg.accountLabels(all);
   const group = (label, kinds) =>
     el(
       "optgroup",
       { label },
       all
-        .filter((a) => kinds.includes(a.kind) && a.name !== item.account_name)
-        .map((a) => el("option", { value: a.id, selected: a.id === chosen }, a.name)),
+        .filter((a) => kinds.includes(a.kind) && a.id !== item.account_id)
+        .map((a) => el("option", { value: a.id, selected: a.id === chosen }, labels.get(a.id))),
     );
   return el(
     "select",

@@ -3,7 +3,21 @@ use rusqlite::Connection;
 use crate::error::Result;
 
 /// Ordered migrations; index + 1 is the schema version stored in `user_version`.
-const MIGRATIONS: &[&str] = &[V1, V2];
+const MIGRATIONS: &[&str] = &[V1, V2, V3];
+
+/// v_accounts gains `path`: the names from the top account down, joined by
+/// ":" (Expenses:Food:Groceries), so same-named accounts can be told apart.
+const V3: &str = r#"
+DROP VIEW v_accounts;
+CREATE VIEW v_accounts AS
+WITH RECURSIVE tree(id, path) AS (
+    SELECT id, name FROM accounts WHERE parent_id IS NULL
+    UNION ALL
+    SELECT a.id, tree.path || ':' || a.name FROM accounts a JOIN tree ON a.parent_id = tree.id
+)
+SELECT a.id, a.name, a.kind, a.parent_id, a.archived, a.system_key, COALESCE(tree.path, a.name) AS path
+FROM accounts a LEFT JOIN tree ON tree.id = a.id;
+"#;
 
 const V2: &str = r#"
 CREATE TABLE import_batches (

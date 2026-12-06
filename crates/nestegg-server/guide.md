@@ -34,6 +34,7 @@ Nestegg is a household finance app. A small core keeps the book (accounts, trans
 | `nestegg undo [--change <id> \| --undo-group <id>]` | Undo the last change's group, one change, or a group. |
 | `nestegg mods` / `nestegg check` | List mods / check mods and layout load. |
 | `nestegg screenshot [page] [--theme light\|dark\|both] [--width 1280 --height 800] [--state k=v] [--click TEXT] [--steps '<json>']` | Render a layout page in a headless Chrome, Chromium or Edge and save PNGs (paths in the output), with any script errors and any region whose content doesn't fit its frame. The app need not be running. Use `--width 390 --height 844` for a phone. Steps: see Screenshots below. |
+| `nestegg import-gnucash <file> [--dry-run]` | Import a GnuCash book (XML, compressed or not) into a new, empty book: accounts with their tree, transactions, cleared status. Checks every balance against GnuCash and saves nothing if one differs. One group, so one undo removes it. |
 | `nestegg update [--force <mod>]` | Install new default mods, update default mods nobody edited, add new default pages, and list the edited default mods it kept. Also runs when Nestegg starts. |
 | `nestegg serve` | Start the app at http://127.0.0.1:7420/. |
 
@@ -130,6 +131,7 @@ In the page script, `await nestegg.ready`, then:
 | `nestegg.el(tag, props, ...children)` | Build HTML elements. Props: `class`, `text`, `value`, `on<event>` listeners (`onclick`); anything else, `style` included, becomes an attribute. |
 | `nestegg.svg(tag, props, ...children)` | The same for SVG elements, for charts. |
 | `nestegg.moneyText(cents)` | `"$1,234.56"` or `"−$12.00"`. |
+| `nestegg.accountLabels(rows)` | Map from account id to a short label that tells same-named accounts apart (`"Interest › Chequing"`). Rows need `id` and `path` from `v_accounts`. Use it wherever accounts are listed or picked. |
 | `nestegg.money(cents)` | That text in a `<span class="amount">` (red when negative). |
 | `nestegg.parseMoney(text)` | `"12.34"`, `"-12"`, `"(5.00)"` to cents, or `null`. |
 | `nestegg.sqlNumber(v)` | A number safe to put in SQL; throws otherwise. |
@@ -175,7 +177,7 @@ nestegg screenshot accounts --steps '[
 
 | Step | Does |
 | --- | --- |
-| `{"click": "Rent"}` / `{"click": {"selector": "#legend button"}}` | Click the element whose visible text is exactly that (the innermost one), or the first match of a CSS selector. Works on SVG. |
+| `{"click": "Rent"}` / `{"click": {"selector": "#legend button"}}` | Click the element whose visible text is exactly that (the innermost one), else one whose `aria-label` (or a button's `title`) is that, or the first match of a CSS selector. Works on SVG. |
 | `{"fill": {"text": "...", "value": "..."}}` | Set a field found by its label, placeholder or `aria-label` (or `selector`), and fire `input` and `change`. |
 | `{"state": {"account_id": 2}}` | Set shared page state, as a sidebar selection does. |
 | `{"wait": 500}` | Wait, in milliseconds. Each click and fill already waits 400 ms. |
@@ -191,6 +193,8 @@ nestegg screenshot accounts --steps '[
 - **Categorize transactions.** For imported transactions waiting for review, use `nestegg run import-review approve '{"items":[{"transaction_id":1,"category_id":3}, ...]}'`, which sets categories and clears them from the queue in one command. For anything else, `nestegg action transaction.set_category '{"id":..,"category_id":..}'`. Pass your group either way.
 - **A new classifier.** Make a mod that listens to `transaction.imported`, stores suggestions with `nestegg.db.put`, publishes them as a view and `provides` the `suggestions` interface with columns `transaction_id, category_id, category_name, confidence, reason`. The review queue picks the most confident suggestion across classifiers.
 - **Budgets.** Use the budget mod's commands listed above (`set_target`, `set_income`, `summary`, ...); never write its data directly. Amounts per month and category are in `budget_amounts`, and pages or other mods read them through `i_budget_amounts` (`month, category_id, amount_cents`). A percent target is of the month's income base: last month's income by default, or this month's, or a planned amount.
+- **Moving from GnuCash.** Preview with `nestegg --book <new book> import-gnucash <file> --dry-run`, show the user the report (`skipped` and `notes` list what didn't come across), then run it without `--dry-run`. GnuCash's Imbalance account becomes Uncategorized.
+- **Show account names.** Accounts form a tree (`parent_id`), and names repeat (two "Interest" accounts). Show `nestegg.accountLabels(rows)` labels, or `path`, rather than `name`.
 - **Store settings or results.** Use `nestegg.db` in the mod and publish a view if other mods or pages need to read them.
 
 ## Troubleshooting

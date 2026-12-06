@@ -6,13 +6,14 @@ let filter = "";
 
 /** Options for a category picker: categories, then other accounts as transfers. */
 function categoryOptions(accounts, accountId, selectedId) {
+  const labels = nestegg.accountLabels(accounts);
   const group = (label, kinds) =>
     el(
       "optgroup",
       { label },
       accounts
         .filter((a) => kinds.includes(a.kind) && a.id !== accountId)
-        .map((a) => el("option", { value: a.id, selected: a.id === selectedId }, a.name)),
+        .map((a) => el("option", { value: a.id, selected: a.id === selectedId }, labels.get(a.id))),
     );
   return [
     group("Spending", ["expense"]),
@@ -37,7 +38,7 @@ async function render() {
     return;
   }
   const accounts = await nestegg.query(
-    "SELECT id, name, kind, system_key FROM v_accounts WHERE archived = 0 ORDER BY name",
+    "SELECT id, name, kind, system_key, path FROM v_accounts WHERE archived = 0 ORDER BY path",
   );
   const txns = await nestegg.query(
     `SELECT transaction_id, date, payee, memo, amount_cents, category_id, category_name

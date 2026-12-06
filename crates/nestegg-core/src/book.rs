@@ -166,6 +166,24 @@ impl Book {
         Ok(())
     }
 
+    /// Run `f` as one unit: if it fails, or `keep` is false (a dry run),
+    /// everything it changed is rolled back.
+    pub fn all_or_nothing<T, E: From<Error>>(
+        &mut self,
+        keep: bool,
+        f: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        self.conn.execute_batch("SAVEPOINT nestegg_batch").map_err(Error::from)?;
+        let out = f(self);
+        let sql = if keep && out.is_ok() {
+            "RELEASE nestegg_batch"
+        } else {
+            "ROLLBACK TO nestegg_batch; RELEASE nestegg_batch"
+        };
+        self.conn.execute_batch(sql).map_err(Error::from)?;
+        out
+    }
+
     /// Reverse changes. Returns the ids of the changes undone.
     ///
     /// Undo restores the state recorded at the time of each change, so undoing

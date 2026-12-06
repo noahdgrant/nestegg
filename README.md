@@ -16,7 +16,7 @@ Spec: https://claude.ai/artifact/NcNZBeLeSDdTc6YhTvpxUY
 
 ## Status
 
-Working today (milestones 1, 3, 4, 5 and 6):
+Working today (milestones 1 to 6):
 
 - Accounts and double-entry transactions; the core rejects postings that don't sum to zero.
 - Simple form (account, amount, category) or detailed postings; no category means Uncategorized.
@@ -60,6 +60,20 @@ its columns, the installed mods with their commands, and how to write mods, page
 also writes it to `~/.config/nestegg/AGENTS.md` (with a `CLAUDE.md` that includes it) for agents
 started in that folder. Its fixed text is [crates/nestegg-server/guide.md](crates/nestegg-server/guide.md);
 the skill is [skills/nestegg/SKILL.md](skills/nestegg/SKILL.md).
+
+## Moving from GnuCash
+
+```sh
+nestegg import-gnucash ~/HouseholdFinances.gnucash --dry-run   # check, save nothing
+nestegg import-gnucash ~/HouseholdFinances.gnucash
+```
+
+Reads GnuCash's XML book (the default format, compressed or not) into a new book: the account
+tree, transactions and cleared status. GnuCash's Imbalance account becomes Uncategorized, hidden
+accounts are archived, and every balance is checked against GnuCash; if any differs, nothing is
+saved. Not imported: other currencies, investments (stock and mutual fund accounts), scheduled
+transactions, budgets and business records; the report lists what was skipped. SQLite books need
+to be saved as XML first (File > Save As).
 
 ## Run the app
 

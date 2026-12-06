@@ -187,10 +187,16 @@ async function render() {
     app.replaceChildren(header(), el("div", { class: "empty" }, e.message));
     return;
   }
+  // Same-named categories get enough of their path to tell apart.
+  const labels = nestegg.accountLabels(s.categories.map((c) => ({ id: c.category_id, path: c.path })));
+  for (const c of s.categories) c.name = labels.get(c.category_id);
   if (s.categories.filter((c) => !c.uncategorized).length === 0) {
     app.replaceChildren(header(), el("div", { class: "empty" }, "No spending categories yet. Add one from the Accounts page."));
     return;
   }
+  const isUnused = (c) => !c.used && c.kind === null && !c.uncategorized;
+  const unused = s.categories.filter(isUnused);
+  const shown = showUnused ? s.categories : s.categories.filter((c) => !isUnused(c));
   app.replaceChildren(
     header(),
     incomeCard(s),
@@ -201,10 +207,20 @@ async function render() {
       el("thead", {}, el("tr", {},
         el("th", {}, "Category"), el("th", {}, "Target"), el("th", { class: "num" }, "Budget"),
         el("th", { class: "num" }, "Spent"), el("th", { class: "num" }, "Left"), el("th", {}, ""))),
-      el("tbody", {}, s.categories.map(row)),
+      el("tbody", {}, shown.map(row)),
     ),
+    unused.length || showUnused
+      ? el(
+          "button",
+          { class: "btn ghost small muted", onclick: () => ((showUnused = !showUnused), render()) },
+          showUnused ? "Hide unused categories" : `Show ${unused.length} unused categor${unused.length === 1 ? "y" : "ies"}`,
+        )
+      : "",
   );
 }
+
+// Categories never spent from and without a target stay out of the way.
+let showUnused = false;
 
 nestegg.ready.then(render);
 nestegg.onData(render);

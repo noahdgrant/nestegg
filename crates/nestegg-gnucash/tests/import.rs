@@ -1,0 +1,173 @@
+use std::io::Write;
+
+use nestegg_core::{Book, Ctx, UndoTarget};
+use nestegg_gnucash::{import, read_file};
+
+fn account(id: &str, name: &str, kind: &str, parent: Option<&str>, cmdty: &str, slots: &str) -> String {
+    let parent = parent.map(|p| format!(r#"<act:parent type="guid">{p}</act:parent>"#)).unwrap_or_default();
+    format!(
+        r#"<gnc:account version="2.0.0"><act:name>{name}</act:name><act:id type="guid">{id}</act:id>
+<act:type>{kind}</act:type><act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>{cmdty}</cmdty:id></act:commodity>
+{parent}<act:slots>{slots}</act:slots></gnc:account>"#
+    )
+}
+
+fn slot(key: &str, value: &str) -> String {
+    format!(r#"<slot><slot:key>{key}</slot:key><slot:value type="string">{value}</slot:value></slot>"#)
+}
+
+fn txn(date: &str, desc: &str, currency: &str, extra: &str, splits: &[(&str, &str, char)]) -> String {
+    let splits: String = splits
+        .iter()
+        .map(|(acct, value, rec)| {
+            format!(
+                r#"<trn:split><split:id type="guid">x</split:id><split:reconciled-state>{rec}</split:reconciled-state>
+<split:value>{value}</split:value><split:quantity>{value}</split:quantity><split:account type="guid">{acct}</split:account></trn:split>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<gnc:transaction version="2.0.0"><trn:id type="guid">t</trn:id>
+<trn:currency><cmdty:space>CURRENCY</cmdty:space><cmdty:id>{currency}</cmdty:id></trn:currency>
+<trn:date-posted><ts:date>{date} 10:59:00 +0000</ts:date></trn:date-posted>
+<trn:description>{desc}</trn:description>{extra}
+<trn:splits>{splits}</trn:splits></gnc:transaction>"#
+    )
+}
+
+fn book_xml(extra_txns: &str) -> String {
+    let accounts = [
+        account("root", "Root Account", "ROOT", None, "CAD", ""),
+        account("assets", "Assets", "ASSET", Some("root"), "CAD", &slot("placeholder", "true")),
+        account("chq", "Chequing", "BANK", Some("assets"), "CAD", ""),
+        account("old", "Old Savings", "BANK", Some("assets"), "CAD", &slot("hidden", "true")),
+        account("usd", "US Savings", "BANK", Some("assets"), "USD", ""),
+        account("visa", "Visa", "CREDIT", Some("root"), "CAD", ""),
+        account("exp", "Expenses", "EXPENSE", Some("root"), "CAD", ""),
+        account("food", "Food", "EXPENSE", Some("exp"), "CAD", ""),
+        account("groc", "Groceries", "EXPENSE", Some("food"), "CAD", ""),
+        account("int-e", "Interest", "EXPENSE", Some("exp"), "CAD", ""),
+        account("inc", "Income", "INCOME", Some("root"), "CAD", ""),
+        account("sal", "Salary", "INCOME", Some("inc"), "CAD", ""),
+        account("int-i", "Interest", "INCOME", Some("inc"), "CAD", ""),
+        account("eq", "Opening Balances", "EQUITY", Some("root"), "CAD", ""),
+        account("imb", "Imbalance-CAD", "BANK", Some("root"), "CAD", ""),
+    ]
+    .concat();
+    let notes = r#"<trn:num>42</trn:num><trn:slots><slot><slot:key>notes</slot:key><slot:value type="string">split with Sam</slot:value></slot>
+<slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2026-11-03</gdate></slot:value></slot></trn:slots>"#;
+    let txns = [
+        txn("2026-10-01", "Opening", "CAD", "", &[("chq", "100000/100", 'y'), ("old", "5000/100", 'n'), ("eq", "-105000/100", 'n')]),
+        txn("2026-10-02", "Old savings closed", "CAD", "", &[("chq", "5000/100", 'c'), ("old", "-5000/100", 'c')]),
+        txn("2026-10-15", "PAYROLL", "CAD", "", &[("chq", "250000/100", 'c'), ("sal", "-250000/100", 'n')]),
+        // A grocery run paid half by Visa, half from chequing (3 splits).
+        txn("2026-11-02 23:00:00", "NO FRILLS", "CAD", notes, &[("groc", "8743/100", 'n'), ("visa", "-4000/100", 'n'), ("chq", "-4743/100", 'n')]),
+        txn("2026-11-05", "MYSTERY", "CAD", "", &[("imb", "1250/100", 'n'), ("chq", "-1250/100", 'n')]),
+        txn("2026-11-06", "Bank interest", "CAD", "", &[("chq", "3/100", 'n'), ("int-i", "-3/100", 'n')]),
+    ]
+    .concat();
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8" ?>
+<gnc-v2 xmlns:gnc="http://www.gnucash.org/XML/gnc" xmlns:act="http://www.gnucash.org/XML/act"
+ xmlns:book="http://www.gnucash.org/XML/book" xmlns:cmdty="http://www.gnucash.org/XML/cmdty"
+ xmlns:slot="http://www.gnucash.org/XML/slot" xmlns:split="http://www.gnucash.org/XML/split"
+ xmlns:trn="http://www.gnucash.org/XML/trn" xmlns:ts="http://www.gnucash.org/XML/ts" xmlns:bgt="http://www.gnucash.org/XML/bgt">
+<gnc:book version="2.0.0"><book:id type="guid">b</book:id>
+{accounts}{txns}{extra_txns}
+<gnc:budget version="2.0.0"><bgt:id type="guid">g</bgt:id><bgt:name>Empty</bgt:name></gnc:budget>
+</gnc:book></gnc-v2>"#
+    )
+}
+
+fn gz(text: &str) -> Vec<u8> {
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    e.write_all(text.as_bytes()).unwrap();
+    e.finish().unwrap()
+}
+
+fn ctx() -> Ctx {
+    Ctx { group_id: Some("gc".into()), ..Ctx::new("user") }
+}
+
+fn rows(book: &Book, sql: &str) -> Vec<serde_json::Map<String, serde_json::Value>> {
+    book.query(sql).unwrap().rows
+}
+
+#[test]
+fn imports_accounts_transactions_and_cleared_status_with_matching_balances() {
+    let g = read_file(&gz(&book_xml(""))).unwrap();
+    let mut book = Book::open_in_memory().unwrap();
+    let r = import(&mut book, &g, &ctx(), false).unwrap();
+    assert!(r.balances_match);
+    assert_eq!(r.currency, "CAD");
+    assert_eq!(r.transactions_created, 6);
+    assert_eq!(r.accounts_created, 12, "15 minus Root, Imbalance and the skipped US Savings");
+    assert_eq!(r.accounts_archived, ["Assets:Old Savings"]);
+    assert_eq!(r.uncategorized_transactions, 1);
+    assert_eq!(r.cleared_postings, 4);
+    assert_eq!(r.first_date.as_deref(), Some("2026-10-01"));
+    assert_eq!(r.skipped.len(), 1);
+    assert!(r.skipped[0].starts_with("Assets:US Savings (no transactions): in USD"), "{:?}", r.skipped);
+    assert!(r.notes.iter().any(|n| n.contains("empty GnuCash budget")), "{:?}", r.notes);
+
+    let bal = |path: &str| -> i64 {
+        rows(&book, &format!(
+            "SELECT b.balance_cents FROM v_balances b JOIN v_accounts a ON a.id = b.account_id WHERE a.path = '{path}'"
+        ))[0]["balance_cents"].as_i64().unwrap()
+    };
+    assert_eq!(bal("Assets:Chequing"), 100000 + 5000 + 250000 - 4743 - 1250 + 3);
+    assert_eq!(bal("Visa"), -4000);
+    assert_eq!(bal("Expenses:Food:Groceries"), 8743);
+    assert_eq!(bal("Uncategorized"), 1250, "GnuCash's Imbalance account became Uncategorized");
+    assert_eq!(bal("Income:Interest"), -3);
+    assert_eq!(bal("Expenses:Interest"), 0);
+
+    // The posted-date slot wins over the timestamp; number and notes go in the memo.
+    let t = &rows(&book, "SELECT date, payee, memo FROM v_transactions WHERE payee = 'NO FRILLS' LIMIT 1")[0];
+    assert_eq!(t["date"], "2026-11-03");
+    assert_eq!(t["memo"], "No. 42: split with Sam");
+    let kinds = rows(&book, "SELECT kind FROM v_accounts WHERE path = 'Visa'");
+    assert_eq!(kinds[0]["kind"], "liability");
+    assert_eq!(rows(&book, "SELECT archived FROM v_accounts WHERE name = 'Old Savings'")[0]["archived"], 1);
+
+    // The import is one group: one undo removes all of it.
+    book.undo(&Ctx::user(), UndoTarget::Group("gc".into())).unwrap();
+    assert_eq!(rows(&book, "SELECT COUNT(*) AS n FROM v_accounts")[0]["n"], 1);
+    assert_eq!(rows(&book, "SELECT COUNT(*) AS n FROM v_postings")[0]["n"], 0);
+}
+
+#[test]
+fn dry_run_saves_nothing_and_a_used_account_or_book_we_cant_represent_stops_it() {
+    let g = read_file(book_xml("").as_bytes()).unwrap(); // uncompressed works too
+    let mut book = Book::open_in_memory().unwrap();
+    let r = import(&mut book, &g, &ctx(), true).unwrap();
+    assert!(r.dry_run && r.balances_match);
+    assert_eq!(rows(&book, "SELECT COUNT(*) AS n FROM v_accounts")[0]["n"], 1);
+
+    // A transaction in the USD account can't come across.
+    let usd = txn("2026-11-07", "US deposit", "USD", "", &[("usd", "100/1", 'n'), ("sal", "-100/1", 'n')]);
+    let g = read_file(book_xml(&usd).as_bytes()).unwrap();
+    let err = import(&mut book, &g, &ctx(), false).unwrap_err().to_string();
+    assert!(err.contains("Assets:US Savings: in USD"), "{err}");
+    assert!(err.contains("\"US deposit\": in USD") || err.contains("in USD"), "{err}");
+    assert_eq!(rows(&book, "SELECT COUNT(*) AS n FROM v_accounts")[0]["n"], 1, "nothing saved");
+
+    // Fractions of a cent can't either.
+    let odd = txn("2026-11-08", "Odd", "CAD", "", &[("chq", "1/1000", 'n'), ("sal", "-1/1000", 'n')]);
+    let err = import(&mut book, &read_file(book_xml(&odd).as_bytes()).unwrap(), &ctx(), false).unwrap_err().to_string();
+    assert!(err.contains("not a whole number of cents"), "{err}");
+
+    // Only into a new book.
+    let g = read_file(book_xml("").as_bytes()).unwrap();
+    import(&mut book, &g, &ctx(), false).unwrap();
+    let err = import(&mut book, &g, &ctx(), false).unwrap_err().to_string();
+    assert!(err.contains("already has accounts or transactions"), "{err}");
+}
+
+#[test]
+fn other_formats_are_explained() {
+    let err = read_file(b"SQLite format 3\0rest").unwrap_err().to_string();
+    assert!(err.contains("File > Save As"), "{err}");
+    let err = read_file(b"<html></html>").unwrap_err().to_string();
+    assert!(err.contains("not a GnuCash XML book"), "{err}");
+}

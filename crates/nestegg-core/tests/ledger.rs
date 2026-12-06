@@ -271,3 +271,36 @@ fn other_connections_see_changes_but_not_identical_view_publishes() {
     drop((watcher, writer));
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn account_paths_tell_same_named_accounts_apart() {
+    let mut book = Book::open_in_memory().unwrap();
+    let income = act(&mut book, json!({"action": "account.create", "name": "Income", "kind": "income"}))["id"].as_i64().unwrap();
+    let interest = act(&mut book, json!({"action": "account.create", "name": "Interest", "kind": "income", "parent_id": income}))["id"].as_i64().unwrap();
+    act(&mut book, json!({"action": "account.create", "name": "Chequing", "kind": "income", "parent_id": interest}));
+    account(&mut book, "Chequing", "asset");
+    let rows = book.query("SELECT path FROM v_accounts ORDER BY path").unwrap().rows;
+    let paths: Vec<&str> = rows.iter().map(|r| r["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["Chequing", "Income", "Income:Interest", "Income:Interest:Chequing", "Uncategorized"]);
+}
+
+#[test]
+fn all_or_nothing_rolls_back_on_error_or_dry_run() {
+    let mut book = Book::open_in_memory().unwrap();
+    let n = |book: &Book| book.query("SELECT COUNT(*) AS n FROM v_accounts").unwrap().rows[0]["n"].as_i64().unwrap();
+    let create = |book: &mut Book, name: &str| -> Result<Value, Error> {
+        let a: Action = serde_json::from_value(json!({"action": "account.create", "name": name, "kind": "asset"})).unwrap();
+        Ok(book.apply(&Ctx::user(), a)?.result)
+    };
+    let r: Result<(), Error> = book.all_or_nothing(true, |b| {
+        create(b, "A")?;
+        create(b, " ")?; // empty name: fails
+        Ok(())
+    });
+    assert!(r.is_err());
+    assert_eq!(n(&book), 1, "only Uncategorized");
+    book.all_or_nothing(false, |b| create(b, "A")).unwrap();
+    assert_eq!(n(&book), 1, "a dry run keeps nothing");
+    book.all_or_nothing(true, |b| create(b, "A")).unwrap();
+    assert_eq!(n(&book), 2);
+}

@@ -130,6 +130,16 @@ enum Command {
         #[arg(long, conflicts_with_all = ["state", "click"])]
         steps: Option<String>,
     },
+    /// Import a GnuCash book (XML, as GnuCash saves it) into this book, which
+    /// must be new. Accounts, transactions and cleared status come across;
+    /// every balance is checked against GnuCash and nothing is saved if one
+    /// differs. The import is one group, so one undo removes it.
+    ImportGnucash {
+        file: PathBuf,
+        /// Check everything and show the result without saving.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Install default mods that are new in this version, update the ones
     /// nobody edited, and add new default pages to the layout. Edited default
     /// mods are kept and listed. This also runs whenever Nestegg starts,
@@ -413,6 +423,20 @@ fn main() -> Result<()> {
             };
             let shot = tokio::runtime::Runtime::new()?.block_on(screenshot(cfg, opts))?;
             print(&shot)
+        }
+        Command::ImportGnucash { file, dry_run } => {
+            let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+            let gnucash = nestegg_gnucash::read_file(&bytes)?;
+            let mut ctx = cli.ctx(false);
+            if ctx.group_id.is_none() {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                ctx.group_id = Some(format!("gnucash-import-{secs}"));
+            }
+            let mut book = cli.open_book()?;
+            print(&nestegg_gnucash::import(&mut book, &gnucash, &ctx, *dry_run)?)
         }
         Command::Update { force } => {
             let report = nestegg_server::defaults::update(

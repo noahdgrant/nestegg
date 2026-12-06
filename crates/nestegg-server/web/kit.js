@@ -17,7 +17,8 @@
 //   nestegg.toast(message, kind?)
 // Helpers: nestegg.el(tag, props, ...children), nestegg.svg(...) for SVG,
 //          nestegg.money(cents) (a span), nestegg.moneyText(cents),
-//          nestegg.parseMoney(text), nestegg.sqlNumber(value)
+//          nestegg.parseMoney(text), nestegg.sqlNumber(value),
+//          nestegg.accountLabels(accounts) (short unique names from paths)
 // Uncaught errors are shown to the user and listed by `nestegg check`.
 "use strict";
 (() => {
@@ -78,13 +79,15 @@
       (n) => ownText(n) === text && visible(n) && ![...n.children].some((c) => ownText(c) === text),
     );
     if (hits.length) return hits;
-    // Form fields by label, placeholder or aria-label.
-    return [...document.querySelectorAll("input, select, textarea")].filter(
+    // Form fields by label, placeholder or aria-label; other elements (icon
+    // buttons) by aria-label or title.
+    return [...document.body.querySelectorAll("*")].filter(
       (n) =>
         visible(n) &&
-        (n.placeholder === text ||
-          n.getAttribute("aria-label") === text ||
-          [...(n.labels || [])].some((l) => ownText(l) === text)),
+        (n.getAttribute("aria-label") === text ||
+          (n.matches("input, select, textarea") &&
+            (n.placeholder === text || [...(n.labels || [])].some((l) => ownText(l) === text))) ||
+          (n.matches("button, a, [role=button]") && n.title === text)),
     );
   }
 
@@ -232,6 +235,24 @@
     return String(n);
   }
 
+  /**
+   * Short labels that still tell accounts apart: each account's name, or as
+   * much of its path as makes it unique ("Interest › Chequing"). Takes rows
+   * with `id` and `path` (from v_accounts); returns a Map id -> label.
+   */
+  function accountLabels(accounts) {
+    const parts = new Map(accounts.map((a) => [a.id, String(a.path ?? a.name).split(":")]));
+    const tail = (id, n) => parts.get(id).slice(-n).join(":");
+    const labels = new Map();
+    for (const a of accounts) {
+      const p = parts.get(a.id);
+      let n = 1;
+      while (n < p.length && accounts.some((b) => b.id !== a.id && tail(b.id, n) === tail(a.id, n))) n++;
+      labels.set(a.id, p.slice(-n).join(" › "));
+    }
+    return labels;
+  }
+
   window.nestegg = Object.freeze({
     ready,
     query: (sql) => call("query", { sql }),
@@ -254,5 +275,6 @@
     moneyText,
     parseMoney,
     sqlNumber,
+    accountLabels,
   });
 })();

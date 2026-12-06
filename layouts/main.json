@@ -4,7 +4,7 @@
     {
       "id": "accounts",
       "title": "Accounts",
-      "columns": "280px 1fr",
+      "columns": "300px 1fr",
       "regions": [
         {
           "mod": "accounts-sidebar"

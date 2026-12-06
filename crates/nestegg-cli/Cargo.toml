@@ -8,6 +8,7 @@ license.workspace = true
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 nestegg-core = { path = "../nestegg-core" }
+nestegg-gnucash = { version = "0.1.0", path = "../nestegg-gnucash" }
 nestegg-mods = { version = "0.1.0", path = "../nestegg-mods" }
 nestegg-server = { version = "0.1.0", path = "../nestegg-server" }
 serde = "1.0.229"
