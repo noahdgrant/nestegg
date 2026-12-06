@@ -50,8 +50,82 @@
       for (const fn of stateListeners.get(m.key) || []) fn(m.value);
     } else if (m.type === "data") {
       for (const fn of dataListeners) fn();
+    } else if (m.type === "act") {
+      // A scripted step from `nestegg screenshot`, sent by the shell.
+      let reply;
+      try {
+        reply = { ok: act(m.step) };
+      } catch (e) {
+        reply = { error: e.message };
+      }
+      parent.postMessage({ nestegg: 1, actReply: m.actId, ...reply }, "*");
+      setTimeout(reportSize, 200);
     }
   });
+
+  const visible = (node) => {
+    const r = node.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const ownText = (node) => (node.textContent || "").replace(/\s+/g, " ").trim();
+
+  /** Elements matching {selector} or {text} (visible text, exact, innermost). */
+  function find(target) {
+    if (typeof target === "string") target = { text: target };
+    if (target.selector) return [...document.querySelectorAll(target.selector)].filter(visible);
+    const text = String(target.text ?? "").replace(/\s+/g, " ").trim();
+    const hits = [...document.body.querySelectorAll("*")].filter(
+      (n) => ownText(n) === text && visible(n) && ![...n.children].some((c) => ownText(c) === text),
+    );
+    if (hits.length) return hits;
+    // Form fields by label, placeholder or aria-label.
+    return [...document.querySelectorAll("input, select, textarea")].filter(
+      (n) =>
+        visible(n) &&
+        (n.placeholder === text ||
+          n.getAttribute("aria-label") === text ||
+          [...(n.labels || [])].some((l) => ownText(l) === text)),
+    );
+  }
+
+  const of = (hits) => (hits.length > 1 ? ` (first of ${hits.length} matches)` : "");
+
+  function act(step) {
+    if (step.probe) {
+      // How many elements the step would match here, without acting.
+      const target = step.click ?? step.fill;
+      const t = typeof target === "object" ? { ...target } : target;
+      if (typeof t === "object") delete t.value;
+      return String(find(t).length);
+    }
+    if (step.click !== undefined) {
+      const hits = find(step.click);
+      const [node] = hits;
+      if (!node) throw new Error(`nothing to click matching ${JSON.stringify(step.click)}`);
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+        node.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+      }
+      return `clicked <${node.tagName.toLowerCase()}>${of(hits)}`;
+    }
+    if (step.fill !== undefined) {
+      const target = { ...step.fill };
+      const value = String(target.value ?? "");
+      delete target.value;
+      const hits = find(target);
+      let [node] = hits;
+      if (node && !/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName)) {
+        node = node.querySelector("input, select, textarea") ||
+          (node.htmlFor && document.getElementById(node.htmlFor));
+      }
+      if (!node) throw new Error(`no field matching ${JSON.stringify(step.fill)}`);
+      const proto = Object.getPrototypeOf(node);
+      Object.getOwnPropertyDescriptor(proto, "value").set.call(node, value);
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+      node.dispatchEvent(new Event("change", { bubbles: true }));
+      return `filled <${node.tagName.toLowerCase()}>${of(hits)}`;
+    }
+    throw new Error(`unknown step ${JSON.stringify(step)}`);
+  }
 
   // Report uncaught errors so the user sees them and `nestegg check` lists
   // them for agents.
@@ -66,11 +140,12 @@
 
   // Tell the shell how tall the content is, so `nestegg screenshot` can say
   // when it doesn't fit the frame.
-  const reportSize = () =>
+  function reportSize() {
     call("size", {
       content: document.documentElement.scrollHeight,
       frame: window.innerHeight,
     }).catch(() => {});
+  }
   window.addEventListener("load", () => {
     setTimeout(reportSize, 300);
     setTimeout(reportSize, 1000);

@@ -137,6 +137,48 @@ window.addEventListener("hashchange", () => {
   renderPage();
 });
 
+// Scripted steps for `nestegg screenshot`: {click}, {fill} run in a region
+// (the first that has a match, or `mod`), {state: {key: value}} sets shared
+// page state. Resolves to what happened; rejects with why it failed.
+let actSeq = 0;
+const actPending = new Map();
+window.__nesteggAct = async (step) => {
+  if (step.state) {
+    for (const [key, value] of Object.entries(step.state)) {
+      state[key] = value;
+      broadcast({ type: "state", key, value });
+    }
+    saveState();
+    return "state set";
+  }
+  let targets = frames.filter((f) => !step.mod || f.modId === step.mod);
+  if (!targets.length) throw new Error(step.mod ? `no region shows mod "${step.mod}"` : "no regions on this page");
+  const send = (frame, step) => {
+    const actId = ++actSeq;
+    return new Promise((resolve) => {
+      actPending.set(actId, resolve);
+      frame.contentWindow.postMessage({ nestegg: 1, type: "act", actId, step }, "*");
+      setTimeout(() => resolve({ error: "no reply (does the page load /kit/kit.js?)" }), 2000);
+    }).finally(() => actPending.delete(actId));
+  };
+  if (targets.length > 1) {
+    const counts = await Promise.all(targets.map((t) => send(t.frame, { ...step, probe: true })));
+    const matching = targets.filter((_, i) => Number(counts[i].ok) > 0);
+    if (matching.length > 1) {
+      const names = matching.map((t) => `"${t.modId}"`).join(", ");
+      throw new Error(`matches in several regions (${names}); add "mod" to the step to pick one`);
+    }
+    if (matching.length === 1) targets = matching;
+  }
+  const errors = [];
+  for (const { modId, frame } of targets) {
+    const reply = await send(frame, step);
+    if ("ok" in reply) return `${modId}: ${reply.ok}`;
+    errors.push(`${modId}: ${reply.error}`);
+  }
+  throw new Error(errors.join("; "));
+};
+
 // A page stuck in an error loop would bury everything else in toasts.
 const recentErrors = new Map();
 function toastOnce(message) {
@@ -149,6 +191,10 @@ function toastOnce(message) {
 window.addEventListener("message", async (ev) => {
   const entry = frames.find((f) => f.frame.contentWindow === ev.source);
   const m = ev.data;
+  if (entry && m && m.nestegg === 1 && m.actReply) {
+    actPending.get(m.actReply)?.(m);
+    return;
+  }
   if (!entry || !m || m.nestegg !== 1 || !m.id) return;
   const reply = (payload) => ev.source.postMessage({ nestegg: 1, id: m.id, ...payload }, "*");
   const base = `/mod/${encodeURIComponent(entry.modId)}`;

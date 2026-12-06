@@ -117,6 +117,18 @@ enum Command {
         /// in the system temp folder.
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Set shared page state first, e.g. --state account_id=2 (value is
+        /// JSON, or a string). Repeatable.
+        #[arg(long, value_name = "KEY=VALUE")]
+        state: Vec<String>,
+        /// Click an element by its visible text before capturing. Repeatable;
+        /// runs in order after --state.
+        #[arg(long, value_name = "TEXT")]
+        click: Vec<String>,
+        /// Steps as a JSON array (or @file): click, fill, state, wait, shot.
+        /// See `nestegg guide`.
+        #[arg(long, conflicts_with_all = ["state", "click"])]
+        steps: Option<String>,
     },
     /// Print the guide for agents: paths, actions, views, installed mods, how
     /// to write mods and layouts. Also refreshes AGENTS.md in the config folder.
@@ -345,8 +357,30 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Screenshot { page, theme, width, height, wait, out } => {
-            use nestegg_server::screenshot::{screenshot, Options, Theme};
+        Command::Screenshot { page, theme, width, height, wait, out, state, click, steps } => {
+            use nestegg_server::screenshot::{parse_steps, screenshot, Options, Theme};
+            let steps = match steps {
+                Some(raw) => {
+                    let text = match raw.strip_prefix('@') {
+                        Some(path) => std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?,
+                        None => raw.clone(),
+                    };
+                    let v: Value = serde_json::from_str(&text).context("--steps must be JSON")?;
+                    parse_steps(&v)?
+                }
+                None => {
+                    let mut v = Vec::new();
+                    for kv in state {
+                        let (k, val) = kv.split_once('=').context("--state takes KEY=VALUE")?;
+                        let val = serde_json::from_str(val).unwrap_or_else(|_| json!(val));
+                        v.push(json!({ "state": { k: val } }));
+                    }
+                    for text in click {
+                        v.push(json!({ "click": text }));
+                    }
+                    parse_steps(&json!(v))?
+                }
+            };
             let themes = match theme {
                 ThemeArg::Light => vec![Theme::Light],
                 ThemeArg::Dark => vec![Theme::Dark],
@@ -366,6 +400,7 @@ fn main() -> Result<()> {
                 height: *height,
                 wait: std::time::Duration::from_millis(*wait),
                 out_dir: out.clone().unwrap_or_else(|| std::env::temp_dir().join("nestegg-screenshots")),
+                steps,
             };
             let shot = tokio::runtime::Runtime::new()?.block_on(screenshot(cfg, opts))?;
             print(&shot)

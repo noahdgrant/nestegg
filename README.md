@@ -49,7 +49,8 @@ preview with `--dry-run`, group its changes so one `nestegg undo --undo-group <i
 you what it changed.
 
 `nestegg screenshot` renders a page in light and dark with a browser you already have (Chrome,
-Chromium or Edge; set `NESTEGG_BROWSER` to pick one). Under WSL, install Chromium inside WSL; a
+Chromium or Edge; set `NESTEGG_BROWSER` to pick one). Steps (`--click`, `--state`, `--steps`) capture
+the page after clicks and form entries; they run on a temporary copy of the book. Under WSL, install Chromium inside WSL; a
 Playwright download in `~/.cache/ms-playwright` also works.
 
 `nestegg guide` is generated from your install: paths, every action with an example, every view with

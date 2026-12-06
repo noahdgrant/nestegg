@@ -142,6 +142,15 @@ impl Book {
         }
     }
 
+    /// Write a consistent copy of the book to `path` (which must not exist).
+    pub fn copy_to(&self, path: &Path) -> Result<()> {
+        let path = path
+            .to_str()
+            .ok_or_else(|| Error::invalid("copy path is not valid UTF-8"))?;
+        self.conn.execute("VACUUM INTO ?1", [path])?;
+        Ok(())
+    }
+
     /// Start a preview: everything until `end_preview` is rolled back then.
     /// Lets a whole request, including what mods do in reaction, run as a
     /// dry run.

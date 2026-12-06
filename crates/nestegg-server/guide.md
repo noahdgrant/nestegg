@@ -33,7 +33,7 @@ Nestegg is a household finance app. A small core keeps the book (accounts, trans
 | `nestegg log [--limit N]` | Recent changes, newest first, with group ids. |
 | `nestegg undo [--change <id> \| --undo-group <id>]` | Undo the last change's group, one change, or a group. |
 | `nestegg mods` / `nestegg check` | List mods / check mods and layout load. |
-| `nestegg screenshot [page] [--theme light\|dark\|both] [--width 1280 --height 800]` | Render a layout page in a headless Chrome, Chromium or Edge and save PNGs (paths in the output), with any script errors and any region whose content doesn't fit its frame. The app need not be running. Use `--width 390 --height 844` for a phone. |
+| `nestegg screenshot [page] [--theme light\|dark\|both] [--width 1280 --height 800] [--state k=v] [--click TEXT] [--steps '<json>']` | Render a layout page in a headless Chrome, Chromium or Edge and save PNGs (paths in the output), with any script errors and any region whose content doesn't fit its frame. The app need not be running. Use `--width 390 --height 844` for a phone. Steps: see Screenshots below. |
 | `nestegg serve` | Start the app at http://127.0.0.1:7420/. |
 
 ## Actions
@@ -154,6 +154,33 @@ For charts, `--series-1` to `--series-8` are category colors that stay distingui
 ```
 
 `columns` is a CSS grid-template-columns value; without it, regions share the width equally. Each region shows one mod's `ui` page. A layout that fails to load leaves the last good one showing, with the error at the top of the app.
+
+## Screenshots
+
+`nestegg screenshot` runs against a temporary copy of the book, so steps that fill forms and click buttons never change the user's data. Steps run in order after the page loads; without a `shot` step, one shot is taken at the end.
+
+```sh
+nestegg screenshot accounts --state account_id=2           # the register for account 2
+nestegg screenshot spending --click Rent                   # after clicking "Rent"
+nestegg screenshot accounts --steps '[
+  {"state": {"account_id": 2}},
+  {"shot": "before"},
+  {"fill": {"text": "New transaction", "value": "COFFEE"}},
+  {"fill": {"text": "-12.34", "value": "-5.00"}},
+  {"click": "Add", "mod": "register"},
+  {"shot": "after"}
+]'
+```
+
+| Step | Does |
+| --- | --- |
+| `{"click": "Rent"}` / `{"click": {"selector": "#legend button"}}` | Click the element whose visible text is exactly that (the innermost one), or the first match of a CSS selector. Works on SVG. |
+| `{"fill": {"text": "...", "value": "..."}}` | Set a field found by its label, placeholder or `aria-label` (or `selector`), and fire `input` and `change`. |
+| `{"state": {"account_id": 2}}` | Set shared page state, as a sidebar selection does. |
+| `{"wait": 500}` | Wait, in milliseconds. Each click and fill already waits 400 ms. |
+| `{"shot": "name"}` | Capture now, as `<page>-<name>-<theme>.png`. |
+
+`click` and `fill` search every region. When the text matches in more than one region the step fails and names them; add `"mod": "<id>"` to pick one. Steps reach pages through the kit, so pages must load `/kit/kit.js`. Use `--steps @file.json` for long scripts.
 
 ## Recipes
 
