@@ -58,9 +58,24 @@
   const report = (message, source, line) =>
     call("error", { message: String(message), source: source || "", line: line || 0 }).catch(() => {});
   window.addEventListener("error", (e) => report(e.message, e.filename, e.lineno));
-  window.addEventListener("unhandledrejection", (e) =>
-    report(e.reason?.message ?? e.reason, e.reason?.stack?.split("\n")[1]?.trim(), 0),
-  );
+  window.addEventListener("unhandledrejection", (e) => {
+    // Take the file and line from the first stack frame, "...(url:line:col)".
+    const frame = /\(?(\S+):(\d+):\d+\)?\s*$/.exec(String(e.reason?.stack ?? "").split("\n")[1] ?? "");
+    report(e.reason?.message ?? e.reason, frame?.[1], Number(frame?.[2] ?? 0));
+  });
+
+  // Tell the shell how tall the content is, so `nestegg screenshot` can say
+  // when it doesn't fit the frame.
+  const reportSize = () =>
+    call("size", {
+      content: document.documentElement.scrollHeight,
+      frame: window.innerHeight,
+    }).catch(() => {});
+  window.addEventListener("load", () => {
+    setTimeout(reportSize, 300);
+    setTimeout(reportSize, 1000);
+  });
+  window.addEventListener("resize", () => setTimeout(reportSize, 200));
 
   const ready = call("hello").then((r) => {
     state = r?.state || {};

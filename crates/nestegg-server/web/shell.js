@@ -192,6 +192,10 @@ window.addEventListener("message", async (ev) => {
         await api(`${base}/error`, { message, source: args.source || "", line: args.line || 0 });
         break;
       }
+      case "size":
+        window.__nesteggSizes = window.__nesteggSizes || {};
+        window.__nesteggSizes[entry.modId] = { content: Number(args.content), frame: Number(args.frame) };
+        break;
       case "toast":
         toast(String(args.message), args.kind === "error" ? "error" : "info");
         break;

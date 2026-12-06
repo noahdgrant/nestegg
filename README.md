@@ -33,8 +33,8 @@ Working today (milestones 1, 3, 4 and 5):
   sandboxed iframe. Editing a mod or the layout reloads the browser; a broken layout keeps the last
   good one and shows the error. Changes made from the CLI show up in the open app within a second.
 - Agent access: `nestegg skill install`, `nestegg guide`, dry runs that include what mods would do,
-  and `nestegg check` reporting mod, layout and page-script errors, including errors pages hit in
-  the app.
+  `nestegg check` reporting mod, layout and page-script errors (including errors pages hit in the
+  app), and `nestegg screenshot <page>` so agents can see the pages they build.
 
 ## Let an agent change it
 
@@ -45,7 +45,12 @@ nestegg skill install    # ~/.claude/skills/nestegg and ~/.agents/skills/nestegg
 Then ask Claude or Codex, from any folder, things like "categorize last month's imports" or "add a
 page with my spending by category". The skill teaches the agent the workflow: read `nestegg guide`,
 preview with `--dry-run`, group its changes so one `nestegg undo --undo-group <id>` reverts them, run
-`nestegg check` after editing mods, and tell you what it changed.
+`nestegg check` after editing mods, look at the pages it changed with `nestegg screenshot`, and tell
+you what it changed.
+
+`nestegg screenshot` renders a page in light and dark with a browser you already have (Chrome,
+Chromium or Edge; set `NESTEGG_BROWSER` to pick one). Under WSL, install Chromium inside WSL; a
+Playwright download in `~/.cache/ms-playwright` also works.
 
 `nestegg guide` is generated from your install: paths, every action with an example, every view with
 its columns, the installed mods with their commands, and how to write mods, pages and layouts. The app

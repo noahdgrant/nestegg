@@ -98,6 +98,26 @@ enum Command {
         #[arg(long = "undo-group", value_name = "GROUP")]
         undo_group: Option<String>,
     },
+    /// Render a page of the app to PNG files in a headless browser (Chrome,
+    /// Chromium or Edge) and list errors its scripts hit. The app need not be
+    /// running.
+    Screenshot {
+        /// Page id from the layout; defaults to the first page.
+        page: Option<String>,
+        #[arg(long, value_enum, default_value_t = ThemeArg::Both)]
+        theme: ThemeArg,
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+        #[arg(long, default_value_t = 800)]
+        height: u32,
+        /// Milliseconds to let the page load and draw.
+        #[arg(long, default_value_t = 1500)]
+        wait: u64,
+        /// Folder for the PNG files. Defaults to a nestegg-screenshots folder
+        /// in the system temp folder.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Print the guide for agents: paths, actions, views, installed mods, how
     /// to write mods and layouts. Also refreshes AGENTS.md in the config folder.
     Guide,
@@ -112,6 +132,13 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ThemeArg {
+    Light,
+    Dark,
+    Both,
 }
 
 #[derive(Subcommand)]
@@ -317,6 +344,31 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
             Ok(())
+        }
+        Command::Screenshot { page, theme, width, height, wait, out } => {
+            use nestegg_server::screenshot::{screenshot, Options, Theme};
+            let themes = match theme {
+                ThemeArg::Light => vec![Theme::Light],
+                ThemeArg::Dark => vec![Theme::Dark],
+                ThemeArg::Both => vec![Theme::Light, Theme::Dark],
+            };
+            // Mods and the layout must exist before the page can render.
+            drop(cli.open_host()?);
+            let cfg = nestegg_server::Config {
+                book: cli.book_path()?,
+                config_dir: cli.config_dir()?,
+                port: 0,
+            };
+            let opts = Options {
+                page: page.clone(),
+                themes,
+                width: *width,
+                height: *height,
+                wait: std::time::Duration::from_millis(*wait),
+                out_dir: out.clone().unwrap_or_else(|| std::env::temp_dir().join("nestegg-screenshots")),
+            };
+            let shot = tokio::runtime::Runtime::new()?.block_on(screenshot(cfg, opts))?;
+            print(&shot)
         }
         Command::Guide => {
             let host = cli.open_host()?;

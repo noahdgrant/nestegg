@@ -15,7 +15,8 @@ Nestegg is a household finance app. A small core keeps the book (accounts, trans
 - Give every user request one group id and pass `--actor agent --group <id>` to each command that changes data. These flags are optional and go anywhere on the command line. `nestegg undo --undo-group <id>` then reverts the whole request, including what mods did in reaction.
 - `--dry-run` on `action`, `import` and `run` runs the request, and what mods do in reaction, then rolls it all back and prints what would have happened. Use it before bulk changes and show the user.
 - File changes (mods, layouts) are not in the undo log. Tell the user which files you created or changed, so they can ask you to revert them.
-- After editing anything under the config folder, run `nestegg check`. It loads every mod and the layout, syntax-checks page scripts, lists errors pages hit in the app since their files last changed, and exits non-zero on any problem. It can't see how a page looks: ask the user to open it. The running app reloads mods and layouts by itself.
+- After editing anything under the config folder, run `nestegg check`. It loads every mod and the layout, syntax-checks page scripts, lists errors pages hit in the app since their files last changed, and exits non-zero on any problem. The running app reloads mods and layouts by itself.
+- `nestegg check` can't see how a page looks; `nestegg screenshot <page>` can. Look at every page you create or change, in both themes, before you report back.
 - Default mods are copied into the config folder once and never overwritten, so editing them in place is safe and lasting.
 - Money out of a bank account is negative in `v_transactions.amount_cents` (the bank account's side) and positive on expense accounts in `v_postings`. Uncategorized transactions sit in the expense account with `system_key = 'uncategorized'` in `v_accounts`.
 
@@ -32,6 +33,7 @@ Nestegg is a household finance app. A small core keeps the book (accounts, trans
 | `nestegg log [--limit N]` | Recent changes, newest first, with group ids. |
 | `nestegg undo [--change <id> \| --undo-group <id>]` | Undo the last change's group, one change, or a group. |
 | `nestegg mods` / `nestegg check` | List mods / check mods and layout load. |
+| `nestegg screenshot [page] [--theme light\|dark\|both] [--width 1280 --height 800]` | Render a layout page in a headless Chrome, Chromium or Edge and save PNGs (paths in the output), with any script errors and any region whose content doesn't fit its frame. The app need not be running. Use `--width 390 --height 844` for a phone. |
 | `nestegg serve` | Start the app at http://127.0.0.1:7420/. |
 
 ## Actions
@@ -135,7 +137,7 @@ Uncaught errors in a page show as a message in the app and are listed by `nesteg
 
 `kit.css` provides light and dark themes through CSS variables (`--bg`, `--surface`, `--text`, `--muted`, `--accent`, `--accent-soft`, `--border`, `--negative`) and classes `card`, `btn` (`primary`, `ghost`, `small`), `table.data` (`td.num` right-aligns), `amount` (`amount neg` in red), `muted`, `chip`, `stack`, `row`, `pad`, `empty`. Use the variables in your own styles so pages follow the theme.
 
-For charts, `--series-1` to `--series-8` are category colors that stay distinguishable for color-blind readers. Give categories slots in a fixed order (fold a 9th and beyond into "Other") and always add a legend or table, since some colors are low-contrast on the light background.
+For charts, `--series-1` to `--series-8` are category colors that stay distinguishable for color-blind readers. Give categories slots in a fixed order: with more than 8, the top 7 get slots 1–7 and the rest fold into "Other" in slot 8 and always add a legend or table, since some colors are low-contrast on the light background.
 
 ## Layouts
 
@@ -156,14 +158,17 @@ For charts, `--series-1` to `--series-8` are category colors that stay distingui
 ## Recipes
 
 - **A chart.** Make a mod with `kinds: ["view"]` and a `ui` page that queries a view and draws inline SVG with `nestegg.svg` and the `--series-*` colors. Add it to a page in the layout. Redraw in `nestegg.onData`. Spending by month and category:
-  `SELECT substr(date, 1, 7) AS month, account_name AS category, SUM(amount_cents) AS cents FROM v_postings WHERE account_kind = 'expense' GROUP BY 1, 2 ORDER BY 1, 2`
+  `SELECT substr(p.date, 1, 7) AS month, p.account_name AS category, a.system_key = 'uncategorized' AS uncategorized, SUM(p.amount_cents) AS cents FROM v_postings p JOIN v_accounts a ON a.id = p.account_id WHERE p.account_kind = 'expense' GROUP BY 1, 2, 3 ORDER BY 1, 2`
+  Size the chart in pixels from its container's width and a fixed height, and redraw on resize; an SVG scaled by `viewBox` to the frame's width blows up its text.
 - **Categorize transactions.** For imported transactions waiting for review, use `nestegg run import-review approve '{"items":[{"transaction_id":1,"category_id":3}, ...]}'`, which sets categories and clears them from the queue in one command. For anything else, `nestegg action transaction.set_category '{"id":..,"category_id":..}'`. Pass your group either way.
 - **A new classifier.** Make a mod that listens to `transaction.imported`, stores suggestions with `nestegg.db.put`, publishes them as a view and `provides` the `suggestions` interface with columns `transaction_id, category_id, category_name, confidence, reason`. The review queue picks the most confident suggestion across classifiers.
 - **Store settings or results.** Use `nestegg.db` in the mod and publish a view if other mods or pages need to read them.
 
 ## Troubleshooting
 
-- A page shows an error card or an error message, or looks wrong: run `nestegg check` and fix what it reports.
+- A page shows an error card or an error message, or looks wrong: run `nestegg check` and `nestegg screenshot <page>`, and fix what they show.
+- Content cut off at the bottom of a region: each region is a frame as tall as the window, and taller content scrolls inside it, so a screenshot shows only the top. Size charts to fit the frame (`100vh` is the frame's height) rather than scaling them with the width alone.
+- `nestegg screenshot` finds no browser: the user installs Chrome or Chromium, or sets `NESTEGG_BROWSER` to one. Under WSL it must be installed inside WSL.
 - A command returns `mod_errors`: the named mod threw; its message says where. `logs` holds `nestegg.log` output.
 - "has no permission for": add the action to the mod's `permissions.actions`.
 - "mods may only read ... views": query a `v_*`, published or `i_*` view instead of a table.

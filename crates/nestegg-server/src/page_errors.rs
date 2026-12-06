@@ -55,6 +55,11 @@ pub fn current(book: &Path, mod_id: &str, mod_dir: &Path) -> Vec<PageError> {
         .collect()
 }
 
+/// Every recorded error, oldest first.
+pub fn all(book: &Path) -> Vec<PageError> {
+    read(&log_path(book))
+}
+
 fn read(path: &Path) -> Vec<PageError> {
     std::fs::read_to_string(path)
         .unwrap_or_default()

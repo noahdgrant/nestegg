@@ -36,6 +36,7 @@ use tokio_stream::StreamExt as _;
 /// Check `layouts/main.json` in a config folder: Ok, or what is wrong.
 /// A missing layout is fine; the default is used.
 mod guide;
+pub mod screenshot;
 pub mod page_errors;
 pub use guide::{guide, write_agent_files, GuidePaths};
 pub use layout::install_default as install_default_layout;
@@ -116,6 +117,17 @@ impl AppState {
 }
 
 pub async fn serve(cfg: Config) -> Result<()> {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], cfg.port));
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("binding {addr}"))?;
+    println!("Nestegg is running at http://127.0.0.1:{}/", cfg.port);
+    serve_on(cfg, listener).await
+}
+
+/// Serve on an already bound listener; its port wins over `cfg.port`.
+pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Result<()> {
+    cfg.port = listener.local_addr()?.port();
     let mods_dir = cfg.config_dir.join("mods");
     std::fs::create_dir_all(&mods_dir)
         .with_context(|| format!("creating {}", mods_dir.display()))?;
@@ -173,11 +185,6 @@ pub async fn serve(cfg: Config) -> Result<()> {
         .layer(middleware::from_fn_with_state(state.clone(), require_local_host))
         .with_state(state);
 
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], cfg.port));
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .with_context(|| format!("binding {addr}"))?;
-    println!("Nestegg is running at http://127.0.0.1:{}/", cfg.port);
     axum::serve(listener, app).await?;
     Ok(())
 }
