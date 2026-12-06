@@ -1,0 +1,7 @@
+{
+  "id": "generic-csv",
+  "name": "Generic CSV parser",
+  "version": "0.1.0",
+  "description": "Reads any bank CSV using a column mapping you give once per account.",
+  "kinds": ["parser"]
+}

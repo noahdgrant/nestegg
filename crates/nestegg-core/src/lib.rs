@@ -10,7 +10,7 @@ mod error;
 mod model;
 mod schema;
 
-pub use actions::{Action, TxnInput, TxnUpdate};
+pub use actions::{Action, Event, ImportRow, TxnInput, TxnUpdate};
 pub use book::{Applied, Book, Change, Ctx, QueryResult, UndoTarget};
 pub use error::{Error, Result};
 pub use model::{Account, AccountKind, Posting, Transaction};

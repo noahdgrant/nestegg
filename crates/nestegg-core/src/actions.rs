@@ -36,6 +36,52 @@ pub enum Action {
     TransactionUpdate(TxnUpdate),
     #[serde(rename = "transaction.delete")]
     TransactionDelete { id: i64 },
+    /// Move a transaction's single category posting to another category.
+    #[serde(rename = "transaction.set_category")]
+    TransactionSetCategory { id: i64, category_id: i64 },
+    /// Stage parsed rows from a file, skip duplicates, create transactions.
+    #[serde(rename = "import.rows")]
+    ImportRows {
+        account_id: i64,
+        file_name: String,
+        parser: String,
+        rows: Vec<ImportRow>,
+    },
+    #[serde(rename = "mod.data.put")]
+    ModDataPut {
+        mod_id: String,
+        collection: String,
+        key: String,
+        value: serde_json::Value,
+    },
+    #[serde(rename = "mod.data.delete")]
+    ModDataDelete {
+        mod_id: String,
+        collection: String,
+        key: String,
+    },
+}
+
+/// One row from a bank file, already parsed. `amount_cents` is from the
+/// account's side: negative = money out.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ImportRow {
+    pub date: NaiveDate,
+    pub amount_cents: i64,
+    #[serde(default)]
+    pub payee: String,
+    #[serde(default)]
+    pub memo: Option<String>,
+    /// The bank's own transaction id, when the file has one.
+    #[serde(default)]
+    pub bank_id: Option<String>,
+}
+
+/// Something that happened, for mods to react to.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Event {
+    pub name: String,
+    pub payload: serde_json::Value,
 }
 
 fn yes() -> bool {
@@ -51,6 +97,10 @@ impl Action {
             Action::TransactionCreate(_) => "transaction.create",
             Action::TransactionUpdate(_) => "transaction.update",
             Action::TransactionDelete { .. } => "transaction.delete",
+            Action::TransactionSetCategory { .. } => "transaction.set_category",
+            Action::ImportRows { .. } => "import.rows",
+            Action::ModDataPut { .. } => "mod.data.put",
+            Action::ModDataDelete { .. } => "mod.data.delete",
         }
     }
 
@@ -61,6 +111,10 @@ impl Action {
         "transaction.create",
         "transaction.update",
         "transaction.delete",
+        "transaction.set_category",
+        "import.rows",
+        "mod.data.put",
+        "mod.data.delete",
     ];
 }
 

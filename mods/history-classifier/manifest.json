@@ -1,0 +1,18 @@
+{
+  "id": "history-classifier",
+  "name": "History classifier",
+  "version": "0.1.0",
+  "description": "Suggests a category for imported transactions from how you categorized similar payees before.",
+  "kinds": [
+    "classifier"
+  ],
+  "events": [
+    "transaction.imported"
+  ],
+  "views": {
+    "suggestions": "SELECT CAST(key AS INTEGER) AS transaction_id, json_extract(value_json, '$.category_id') AS category_id, json_extract(value_json, '$.category_name') AS category_name, json_extract(value_json, '$.confidence') AS confidence, json_extract(value_json, '$.reason') AS reason FROM mod_data WHERE mod_id = 'history-classifier' AND collection = 'suggestions'"
+  },
+  "provides": {
+    "suggestions": "suggestions"
+  }
+}

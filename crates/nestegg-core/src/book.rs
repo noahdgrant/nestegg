@@ -2,11 +2,12 @@ use std::path::Path;
 
 use chrono::{NaiveDate, Utc};
 use rusqlite::types::ValueRef;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::actions::{Action, Body, TxnInput};
+use crate::actions::{Action, Body, Event, ImportRow, TxnInput};
 use crate::error::{Error, Result};
 use crate::model::{Account, AccountKind, Posting, Transaction};
 use crate::schema;
@@ -42,6 +43,8 @@ pub struct Applied {
     pub change_id: Option<i64>,
     pub dry_run: bool,
     pub result: Value,
+    /// What happened, for mods to react to. Empty for a dry run.
+    pub events: Vec<Event>,
 }
 
 #[derive(Serialize, Debug)]
@@ -77,6 +80,13 @@ enum Inverse {
     RestoreAccount { account: Account },
     DeleteTransaction { id: i64 },
     RestoreTransaction { transaction: Transaction },
+    DeleteImportBatch { batch_id: i64 },
+    RestoreModData {
+        mod_id: String,
+        collection: String,
+        key: String,
+        value: Option<Value>,
+    },
 }
 
 pub struct Book {
@@ -104,7 +114,8 @@ impl Book {
 
     pub fn apply(&mut self, ctx: &Ctx, action: Action) -> Result<Applied> {
         let tx = self.conn.transaction()?;
-        let (result, inverse) = exec(&tx, &action)?;
+        let mut events = Vec::new();
+        let (result, inverse) = exec(&tx, &action, &mut events)?;
         let change_id = log_change(
             &tx,
             ctx,
@@ -118,6 +129,7 @@ impl Book {
                 change_id: None,
                 dry_run: true,
                 result,
+                events: Vec::new(),
             })
         } else {
             tx.commit()?;
@@ -125,6 +137,7 @@ impl Book {
                 change_id: Some(change_id),
                 dry_run: false,
                 result,
+                events,
             })
         }
     }
@@ -241,9 +254,131 @@ impl Book {
     }
 }
 
+impl Book {
+    /// Like [`Book::query`], but only data reached through a view may be read:
+    /// the core `v_*` views and views published by mods. Raw tables are
+    /// refused. Used for queries from mods.
+    pub fn query_views_only(&mut self, sql: &str) -> Result<QueryResult> {
+        let views: std::collections::HashSet<String> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'view'")?;
+            stmt.query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        self.conn.authorizer(Some(move |ctx: AuthContext<'_>| match ctx.action {
+            AuthAction::Select | AuthAction::Function { .. } | AuthAction::Recursive => {
+                Authorization::Allow
+            }
+            // Top-level reads must name a view; reads inside a view are fine.
+            // An empty column is SQLite counting rows (COUNT(*) through a
+            // flattened view): it exposes a row count only.
+            AuthAction::Read {
+                table_name,
+                column_name,
+            } if ctx.accessor.is_some()
+                || views.contains(table_name)
+                || column_name.is_empty() =>
+            {
+                Authorization::Allow
+            }
+            _ => Authorization::Deny,
+        }))?;
+        let result = self.query(sql);
+        self.conn
+            .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+        result.map_err(|e| match e {
+            Error::Sqlite(rusqlite::Error::SqliteFailure(f, _))
+                if f.code == rusqlite::ErrorCode::AuthorizationForStatementDenied =>
+            {
+                Error::invalid("mods may only read v_* views and published mod views")
+            }
+            other => other,
+        })
+    }
+
+    /// Create or replace a view published by a mod. `select` must be one
+    /// SELECT statement.
+    pub fn publish_view(&mut self, name: &str, select: &str) -> Result<()> {
+        let ok = !name.is_empty()
+            && !name.starts_with("v_")
+            && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if !ok {
+            return Err(Error::invalid(format!(
+                "view name '{name}' must be lowercase letters, digits and _, and not start with v_"
+            )));
+        }
+        let select = select.trim().trim_end_matches(';');
+        if !select.to_ascii_lowercase().starts_with("select") {
+            return Err(Error::invalid(format!("view '{name}' must be a SELECT")));
+        }
+        let kind: Option<String> = self
+            .conn
+            .query_row("SELECT type FROM sqlite_master WHERE name = ?1", [name], |r| r.get(0))
+            .optional()?;
+        match kind.as_deref() {
+            None | Some("view") => {}
+            Some(other) => {
+                return Err(Error::invalid(format!("'{name}' is already a {other}")));
+            }
+        }
+        let tx = self.conn.transaction()?;
+        tx.execute(&format!("DROP VIEW IF EXISTS {name}"), [])?;
+        tx.execute(&format!("CREATE VIEW {name} AS {select}"), [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Names of views that are not core `v_*` views, i.e. published by mods
+    /// or built by the mod host.
+    pub fn published_views(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'view' AND name NOT LIKE 'v\\_%' ESCAPE '\\' ORDER BY name",
+        )?;
+        let names = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(names)
+    }
+
+    /// Drop a published view. Core `v_*` views cannot be dropped.
+    pub fn drop_view(&mut self, name: &str) -> Result<()> {
+        if !self.published_views()?.iter().any(|v| v == name) {
+            return Err(Error::not_found("published view", name));
+        }
+        self.conn.execute(&format!("DROP VIEW {name}"), [])?;
+        Ok(())
+    }
+
+    /// Column names a view or query returns.
+    pub fn columns_of(&self, view: &str) -> Result<Vec<String>> {
+        let stmt = self.conn.prepare(&format!("SELECT * FROM {view} LIMIT 0"))?;
+        Ok(stmt.column_names().map(|c| c.to_string()).collect())
+    }
+
+    pub fn mod_data_get(&self, mod_id: &str, collection: &str, key: &str) -> Result<Option<Value>> {
+        mod_data_get(&self.conn, mod_id, collection, key)
+    }
+
+    /// All documents in a mod's collection as (key, value), ordered by key.
+    pub fn mod_data_list(&self, mod_id: &str, collection: &str) -> Result<Vec<(String, Value)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT key, value_json FROM mod_data WHERE mod_id = ?1 AND collection = ?2 ORDER BY key",
+        )?;
+        let rows = stmt
+            .query_map(params![mod_id, collection], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter()
+            .map(|(k, v)| Ok((k, serde_json::from_str(&v)?)))
+            .collect()
+    }
+}
+
 // ---- action execution ----------------------------------------------------
 
-fn exec(conn: &Connection, action: &Action) -> Result<(Value, Vec<Inverse>)> {
+fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(Value, Vec<Inverse>)> {
     match action {
         Action::AccountCreate {
             name,
@@ -310,6 +445,7 @@ fn exec(conn: &Connection, action: &Action) -> Result<(Value, Vec<Inverse>)> {
         Action::TransactionCreate(input) => {
             let postings = resolve_postings(conn, input)?;
             let id = insert_transaction(conn, None, input, &postings)?;
+            events.push(changed(id, "created"));
             Ok((
                 json!({ "id": id, "postings": postings }),
                 vec![Inverse::DeleteTransaction { id }],
@@ -332,6 +468,7 @@ fn exec(conn: &Connection, action: &Action) -> Result<(Value, Vec<Inverse>)> {
                 ],
             )?;
             insert_postings(conn, update.id, &postings)?;
+            events.push(changed(update.id, "updated"));
             Ok((
                 json!({ "id": update.id, "postings": postings }),
                 vec![Inverse::RestoreTransaction { transaction: before }],
@@ -340,12 +477,224 @@ fn exec(conn: &Connection, action: &Action) -> Result<(Value, Vec<Inverse>)> {
         Action::TransactionDelete { id } => {
             let before = load_transaction(conn, *id)?;
             conn.execute("DELETE FROM transactions WHERE id = ?1", [id])?;
+            events.push(changed(*id, "deleted"));
             Ok((
                 json!({ "id": id }),
                 vec![Inverse::RestoreTransaction { transaction: before }],
             ))
         }
+        Action::TransactionSetCategory { id, category_id } => {
+            let before = load_transaction(conn, *id)?;
+            let category = load_account(conn, *category_id)?;
+            if category.archived {
+                return Err(Error::invalid(format!("account '{}' is archived", category.name)));
+            }
+            // The category side is every posting not on an asset/liability account.
+            let mut category_postings = Vec::new();
+            for (i, p) in before.postings.iter().enumerate() {
+                let a = load_account(conn, p.account_id)?;
+                if !matches!(a.kind, AccountKind::Asset | AccountKind::Liability) {
+                    category_postings.push(i);
+                }
+            }
+            let [i] = category_postings[..] else {
+                return Err(Error::invalid(format!(
+                    "transaction {id} has {} category postings; use transaction.update for splits and transfers",
+                    category_postings.len()
+                )));
+            };
+            let mut postings = before.postings.clone();
+            postings[i].account_id = *category_id;
+            conn.execute("DELETE FROM postings WHERE transaction_id = ?1", [id])?;
+            insert_postings(conn, *id, &postings)?;
+            events.push(changed(*id, "updated"));
+            Ok((
+                json!({ "id": id, "category_id": category_id }),
+                vec![Inverse::RestoreTransaction { transaction: before }],
+            ))
+        }
+        Action::ImportRows {
+            account_id,
+            file_name,
+            parser,
+            rows,
+        } => import_rows(conn, *account_id, file_name, parser, rows, events),
+        Action::ModDataPut {
+            mod_id,
+            collection,
+            key,
+            value,
+        } => {
+            let before = mod_data_get(conn, mod_id, collection, key)?;
+            conn.execute(
+                "INSERT INTO mod_data (mod_id, collection, key, value_json, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (mod_id, collection, key)
+                 DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                params![mod_id, collection, key, value.to_string(), Utc::now().to_rfc3339()],
+            )?;
+            Ok((
+                Value::Null,
+                vec![Inverse::RestoreModData {
+                    mod_id: mod_id.clone(),
+                    collection: collection.clone(),
+                    key: key.clone(),
+                    value: before,
+                }],
+            ))
+        }
+        Action::ModDataDelete {
+            mod_id,
+            collection,
+            key,
+        } => {
+            let before = mod_data_get(conn, mod_id, collection, key)?;
+            conn.execute(
+                "DELETE FROM mod_data WHERE mod_id = ?1 AND collection = ?2 AND key = ?3",
+                params![mod_id, collection, key],
+            )?;
+            Ok((
+                Value::Null,
+                vec![Inverse::RestoreModData {
+                    mod_id: mod_id.clone(),
+                    collection: collection.clone(),
+                    key: key.clone(),
+                    value: before,
+                }],
+            ))
+        }
     }
+}
+
+fn changed(id: i64, kind: &str) -> Event {
+    Event {
+        name: "transaction.changed".into(),
+        payload: json!({ "transaction_id": id, "kind": kind }),
+    }
+}
+
+/// Stable identity for a bank row, used to skip rows imported before.
+/// The bank's id when there is one; otherwise date, amount, normalized payee
+/// and how many identical rows came before it in the same file.
+fn fingerprint(row: &ImportRow, seq: usize) -> String {
+    match &row.bank_id {
+        Some(id) if !id.trim().is_empty() => format!("id:{}", id.trim()),
+        _ => {
+            let payee: String = row
+                .payee
+                .to_uppercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{}|{}|{}|{}", row.date, row.amount_cents, payee, seq)
+        }
+    }
+}
+
+fn import_rows(
+    conn: &Connection,
+    account_id: i64,
+    file_name: &str,
+    parser: &str,
+    rows: &[ImportRow],
+    events: &mut Vec<Event>,
+) -> Result<(Value, Vec<Inverse>)> {
+    let account = load_account(conn, account_id)?;
+    if !matches!(account.kind, AccountKind::Asset | AccountKind::Liability) {
+        return Err(Error::invalid(format!(
+            "imports go into an asset or liability account; '{}' is {}",
+            account.name,
+            account.kind.as_str()
+        )));
+    }
+    if account.archived {
+        return Err(Error::invalid(format!("account '{}' is archived", account.name)));
+    }
+    conn.execute(
+        "INSERT INTO import_batches (account_id, file_name, parser, imported_at) VALUES (?1, ?2, ?3, ?4)",
+        params![account_id, file_name, parser, Utc::now().to_rfc3339()],
+    )?;
+    let batch_id = conn.last_insert_rowid();
+    let uncategorized = uncategorized_id(conn)?;
+
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    let mut created = Vec::new();
+    let mut skipped = 0usize;
+    for row in rows {
+        if row.amount_cents == 0 {
+            skipped += 1;
+            continue;
+        }
+        let base = fingerprint(row, 0);
+        let seq = {
+            let n = seen.entry(base).or_insert(0);
+            *n += 1;
+            *n
+        };
+        let fp = fingerprint(row, seq);
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM import_rows WHERE account_id = ?1 AND fingerprint = ?2)",
+            params![account_id, fp],
+            |r| r.get(0),
+        )?;
+        if exists {
+            skipped += 1;
+            continue;
+        }
+        conn.execute(
+            "INSERT INTO import_rows (batch_id, account_id, raw_json, fingerprint) VALUES (?1, ?2, ?3, ?4)",
+            params![batch_id, account_id, serde_json::to_string(row)?, fp],
+        )?;
+        let row_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO transactions (date, payee, memo, import_row_id) VALUES (?1, ?2, ?3, ?4)",
+            params![row.date.to_string(), row.payee.trim(), row.memo, row_id],
+        )?;
+        let txn_id = conn.last_insert_rowid();
+        insert_postings(
+            conn,
+            txn_id,
+            &[
+                Posting { account_id, amount_cents: row.amount_cents, memo: None, cleared: false },
+                Posting { account_id: uncategorized, amount_cents: -row.amount_cents, memo: None, cleared: false },
+            ],
+        )?;
+        conn.execute(
+            "UPDATE import_rows SET transaction_id = ?1 WHERE id = ?2",
+            params![txn_id, row_id],
+        )?;
+        created.push(txn_id);
+    }
+
+    if !created.is_empty() {
+        events.push(Event {
+            name: "transaction.imported".into(),
+            payload: json!({ "transaction_ids": created, "account_id": account_id, "batch_id": batch_id }),
+        });
+    }
+    events.push(Event {
+        name: "import.completed".into(),
+        payload: json!({ "batch_id": batch_id, "account_id": account_id,
+                         "created": created.len(), "skipped": skipped }),
+    });
+    Ok((
+        json!({ "batch_id": batch_id, "created": created, "skipped": skipped }),
+        vec![Inverse::DeleteImportBatch { batch_id }],
+    ))
+}
+
+fn mod_data_get(conn: &Connection, mod_id: &str, collection: &str, key: &str) -> Result<Option<Value>> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value_json FROM mod_data WHERE mod_id = ?1 AND collection = ?2 AND key = ?3",
+            params![mod_id, collection, key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match raw {
+        Some(s) => Some(serde_json::from_str(&s)?),
+        None => None,
+    })
 }
 
 fn clean_name(name: &str) -> Result<String> {
@@ -478,6 +827,31 @@ fn apply_inverse(conn: &Connection, op: &Inverse) -> Result<()> {
         Inverse::DeleteTransaction { id } => {
             conn.execute("DELETE FROM transactions WHERE id = ?1", [id])?;
         }
+        Inverse::DeleteImportBatch { batch_id } => {
+            conn.execute(
+                "DELETE FROM transactions WHERE import_row_id IN
+                 (SELECT id FROM import_rows WHERE batch_id = ?1)",
+                [batch_id],
+            )?;
+            conn.execute("DELETE FROM import_batches WHERE id = ?1", [batch_id])?;
+        }
+        Inverse::RestoreModData { mod_id, collection, key, value } => match value {
+            Some(v) => {
+                conn.execute(
+                    "INSERT INTO mod_data (mod_id, collection, key, value_json, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT (mod_id, collection, key)
+                     DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                    params![mod_id, collection, key, v.to_string(), Utc::now().to_rfc3339()],
+                )?;
+            }
+            None => {
+                conn.execute(
+                    "DELETE FROM mod_data WHERE mod_id = ?1 AND collection = ?2 AND key = ?3",
+                    params![mod_id, collection, key],
+                )?;
+            }
+        },
         Inverse::RestoreTransaction { transaction: t } => {
             conn.execute("DELETE FROM transactions WHERE id = ?1", [t.id])?;
             conn.execute(

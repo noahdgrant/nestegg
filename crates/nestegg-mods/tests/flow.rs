@@ -1,0 +1,265 @@
+use std::path::PathBuf;
+
+use nestegg_core::{Action, Book, Ctx, UndoTarget};
+use nestegg_mods::{install_defaults, Host};
+use serde_json::{json, Value};
+
+struct TempDir(PathBuf);
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("nestegg-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        TempDir(p)
+    }
+}
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn act(host: &mut Host, v: Value) -> Value {
+    let action: Action = serde_json::from_value(v).unwrap();
+    host.apply(Ctx::user(), action).unwrap().result.result
+}
+
+fn id(v: &Value) -> i64 {
+    v["id"].as_i64().unwrap()
+}
+
+const NOV: &str = "\
+Date,Description,Amount
+2026-11-02,NO FRILLS #3412 TORONTO,-87.43
+2026-11-05,SHELL C01234,-52.10
+2026-11-09,NO FRILLS #3412 TORONTO,-64.20
+2026-11-15,PAYROLL ACME CORP,\"2,500.00\"
+";
+
+const DEC: &str = "\
+Date,Description,Amount
+2026-11-15,PAYROLL ACME CORP,\"2,500.00\"
+2026-12-01,NO FRILLS #0099 MARKHAM,-91.00
+2026-12-03,SHELL C09999,-48.00
+2026-12-04,MYSTERY SHOP,-12.00
+";
+
+fn setup(name: &str) -> (TempDir, Host, i64, i64, i64, i64) {
+    let dir = TempDir::new(name);
+    install_defaults(&dir.0).unwrap();
+    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0).unwrap();
+    assert!(host.problems.is_empty(), "{:?}", host.problems);
+    let chq = id(&act(&mut host, json!({"action": "account.create", "name": "Chequing", "kind": "asset"})));
+    let food = id(&act(&mut host, json!({"action": "account.create", "name": "Groceries", "kind": "expense"})));
+    let gas = id(&act(&mut host, json!({"action": "account.create", "name": "Gas", "kind": "expense"})));
+    let pay = id(&act(&mut host, json!({"action": "account.create", "name": "Salary", "kind": "income"})));
+    (dir, host, chq, food, gas, pay)
+}
+
+fn review(host: &mut Host, cmd: &str, args: Value) -> Value {
+    let out = host.command(Ctx::user(), "import-review", cmd, args).unwrap();
+    assert!(out.mod_errors.is_empty(), "{:?}", out.mod_errors);
+    out.result
+}
+
+#[test]
+fn import_classify_review_approve() {
+    let (_d, mut host, chq, food, gas, pay) = setup("flow");
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+
+    // First import: nothing to learn from yet.
+    let out = host
+        .import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
+        .unwrap();
+    assert!(out.mod_errors.is_empty(), "{:?}", out.mod_errors);
+    assert_eq!(out.result.result["created"].as_array().unwrap().len(), 4);
+
+    let list = review(&mut host, "list", json!({}));
+    assert_eq!(list.as_array().unwrap().len(), 4);
+    assert!(list[0]["suggestion"].is_null());
+
+    // Categorize them by hand through the review queue.
+    for item in list.as_array().unwrap() {
+        let payee = item["payee"].as_str().unwrap();
+        let cat = if payee.contains("NO FRILLS") { food } else if payee.contains("SHELL") { gas } else { pay };
+        review(&mut host, "approve", json!({"transaction_id": item["transaction_id"], "category_id": cat}));
+    }
+    assert_eq!(review(&mut host, "list", json!({})).as_array().unwrap().len(), 0);
+
+    // Second import reuses the saved mapping; the payroll row is a duplicate.
+    let out = host
+        .import_file(Ctx::user(), chq, "generic-csv", "dec.csv", DEC, json!({}))
+        .unwrap();
+    assert!(out.mod_errors.is_empty(), "{:?}", out.mod_errors);
+    assert_eq!(out.result.result["skipped"], 1);
+
+    let list = review(&mut host, "list", json!({}));
+    let by_payee = |p: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["payee"].as_str().unwrap().starts_with(p))
+            .unwrap()
+            .clone()
+    };
+    // Different store number and city: still matched by normalized payee.
+    let frills = by_payee("NO FRILLS");
+    assert_eq!(frills["suggestion"]["category_id"], food);
+    assert_eq!(by_payee("SHELL")["suggestion"]["category_id"], gas);
+    assert!(by_payee("MYSTERY")["suggestion"].is_null());
+
+    // Groceries: 2 past examples via the looser payee match (0.47); Gas: 1 exact (0.33).
+    let done = review(&mut host, "approve_all", json!({"min_confidence": 0.4}));
+    assert_eq!(done["approved"], 1);
+    assert_eq!(done["still_pending"], 2);
+
+    let rows = host
+        .book()
+        .query("SELECT category_name FROM v_transactions WHERE payee LIKE 'NO FRILLS #0099%'")
+        .unwrap()
+        .rows;
+    assert_eq!(rows[0]["category_name"], "Groceries");
+}
+
+#[test]
+fn undo_reverses_an_import_and_everything_mods_did_with_it() {
+    let (_d, mut host, chq, _, _, _) = setup("undo");
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+    assert_eq!(review(&mut host, "list", json!({})).as_array().unwrap().len(), 4);
+
+    let undone = host.book().undo(&Ctx::user(), UndoTarget::Last).unwrap();
+    // The import, the saved mapping and 4 review-queue entries.
+    assert_eq!(undone.len(), 6);
+    assert_eq!(review(&mut host, "list", json!({})).as_array().unwrap().len(), 0);
+    let n = host.book().query("SELECT COUNT(*) AS n FROM transactions").unwrap().rows[0]["n"].clone();
+    assert_eq!(n, 0);
+}
+
+#[test]
+fn parser_explains_missing_mapping() {
+    let (_d, mut host, chq, _, _, _) = setup("nomap");
+    let err = host
+        .import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, json!({}))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("No column mapping"), "{err}");
+    assert!(err.contains("Description"), "{err}");
+}
+
+fn write_mod(dir: &std::path::Path, id: &str, manifest: Value, js: &str) {
+    let d = dir.join(id);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("manifest.json"), manifest.to_string()).unwrap();
+    std::fs::write(d.join("main.js"), js).unwrap();
+}
+
+#[test]
+fn sandbox_enforces_permissions_tables_and_time() {
+    let dir = TempDir::new("sandbox");
+    write_mod(
+        &dir.0,
+        "sneaky",
+        json!({"id": "sneaky", "name": "Sneaky", "kinds": ["command"]}),
+        r#"
+        mod.commands.write = () => nestegg.action("account.create", {name: "X", kind: "asset"});
+        mod.commands.raw = () => nestegg.query("SELECT * FROM accounts");
+        mod.commands.other = () => nestegg.query("SELECT * FROM mod_data");
+        mod.commands.view = () => nestegg.query("SELECT COUNT(*) AS n FROM v_accounts")[0].n;
+        mod.commands.spin = () => { for (;;) {} };
+        mod.commands.env = () => typeof require + typeof fetch + typeof process;
+        "#,
+    );
+    write_mod(&dir.0, "broken", json!({"id": "broken", "name": "Broken"}), "this is not js");
+
+    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0).unwrap();
+    assert_eq!(host.problems.len(), 1);
+    assert_eq!(host.problems[0].mod_id, "broken");
+
+    let mut run = |c: &str| host.command(Ctx::user(), "sneaky", c, json!({}));
+    let e = run("write").unwrap_err().to_string();
+    assert!(e.contains("no permission"), "{e}");
+    assert!(run("raw").is_err());
+    assert!(run("other").is_err());
+    assert_eq!(run("view").unwrap().result, 1);
+    assert_eq!(run("env").unwrap().result, "undefinedundefinedundefined");
+    let start = std::time::Instant::now();
+    assert!(run("spin").is_err());
+    assert!(start.elapsed().as_secs() < 10);
+    // Still usable after an interrupted call.
+    assert_eq!(run("view").unwrap().result, 1);
+}
+
+const SUGGESTION_VIEW: &str = "SELECT CAST(key AS INTEGER) AS transaction_id, json_extract(value_json, '$.category_id') AS category_id, 'Rule' AS category_name, json_extract(value_json, '$.confidence') AS confidence, 'rule' AS reason FROM mod_data WHERE mod_id = 'rules' AND collection = 's'";
+
+#[test]
+fn review_works_with_no_classifier_installed() {
+    let dir = TempDir::new("noclassifier");
+    install_defaults(&dir.0).unwrap();
+    std::fs::remove_dir_all(dir.0.join("history-classifier")).unwrap();
+    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0).unwrap();
+    assert!(host.problems.is_empty(), "{:?}", host.problems);
+    let chq = id(&act(&mut host, json!({"action": "account.create", "name": "Chequing", "kind": "asset"})));
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+
+    let list = review(&mut host, "list", json!({}));
+    assert_eq!(list.as_array().unwrap().len(), 4);
+    assert!(list[0]["suggestion"].is_null());
+    // The interface view exists and is empty, with the columns consumers asked for.
+    let cols = host.book().columns_of("i_suggestions").unwrap();
+    assert_eq!(cols[0], "source");
+    assert!(cols.contains(&"confidence".to_string()));
+}
+
+#[test]
+fn several_providers_combine_and_the_most_confident_wins() {
+    let (d, host, _, _, gas, _) = setup("providers");
+    // A second classifier: a rule that is very sure everything is Gas.
+    write_mod(
+        &d.0,
+        "rules",
+        json!({"id": "rules", "name": "Rules", "kinds": ["classifier"],
+               "events": ["transaction.imported"],
+               "views": {"s": SUGGESTION_VIEW}, "provides": {"suggestions": "s"}}),
+        &format!(
+            "mod.onEvent = (n, p) => {{ for (const id of p.transaction_ids) \
+             nestegg.db.put('s', String(id), {{category_id: {gas}, confidence: 0.99}}); }};"
+        ),
+    );
+    drop(host);
+    let mut host = Host::load(Book::open_in_memory().unwrap(), &d.0).unwrap();
+    assert!(host.problems.is_empty(), "{:?}", host.problems);
+    let chq = id(&act(&mut host, json!({"action": "account.create", "name": "Chequing", "kind": "asset"})));
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+
+    let sources = host
+        .book()
+        .query("SELECT DISTINCT source FROM i_suggestions")
+        .unwrap()
+        .rows;
+    assert_eq!(sources.len(), 1); // history has nothing to learn from yet
+    let list = review(&mut host, "list", json!({}));
+    assert_eq!(list[0]["suggestion"]["source"], "rules");
+    assert_eq!(list[0]["suggestion"]["confidence"], 0.99);
+}
+
+#[test]
+fn provider_missing_columns_is_reported_and_left_out() {
+    let dir = TempDir::new("badprovider");
+    install_defaults(&dir.0).unwrap();
+    write_mod(
+        &dir.0,
+        "thin",
+        json!({"id": "thin", "name": "Thin", "views": {"s": "SELECT 1 AS transaction_id"},
+               "provides": {"suggestions": "s"}}),
+        "",
+    );
+    let host = Host::load(Book::open_in_memory().unwrap(), &dir.0).unwrap();
+    assert_eq!(host.problems.len(), 1, "{:?}", host.problems);
+    assert_eq!(host.problems[0].mod_id, "thin");
+    assert!(host.problems[0].message.contains("lacks columns"));
+    let n = host.book().query("SELECT COUNT(*) AS n FROM i_suggestions").unwrap().rows[0]["n"].clone();
+    assert_eq!(n, 0);
+}

@@ -1,0 +1,31 @@
+{
+  "id": "import-review",
+  "name": "Import review",
+  "version": "0.1.0",
+  "description": "Keeps imported transactions in a review queue until you approve or change their category.",
+  "kinds": [
+    "job",
+    "command"
+  ],
+  "events": [
+    "transaction.imported",
+    "transaction.changed"
+  ],
+  "permissions": {
+    "actions": [
+      "transaction.set_category"
+    ]
+  },
+  "views": {
+    "pending": "SELECT CAST(key AS INTEGER) AS transaction_id, json_extract(value_json, '$.batch_id') AS batch_id FROM mod_data WHERE mod_id = 'import-review' AND collection = 'pending'"
+  },
+  "uses": {
+    "suggestions": [
+      "transaction_id",
+      "category_id",
+      "category_name",
+      "confidence",
+      "reason"
+    ]
+  }
+}

@@ -3,7 +3,46 @@ use rusqlite::Connection;
 use crate::error::Result;
 
 /// Ordered migrations; index + 1 is the schema version stored in `user_version`.
-const MIGRATIONS: &[&str] = &[V1];
+const MIGRATIONS: &[&str] = &[V1, V2];
+
+const V2: &str = r#"
+CREATE TABLE import_batches (
+    id           INTEGER PRIMARY KEY,
+    account_id   INTEGER NOT NULL REFERENCES accounts(id),
+    file_name    TEXT NOT NULL,
+    parser       TEXT NOT NULL,
+    imported_at  TEXT NOT NULL
+);
+
+CREATE TABLE import_rows (
+    id              INTEGER PRIMARY KEY,
+    batch_id        INTEGER NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE,
+    account_id      INTEGER NOT NULL REFERENCES accounts(id),
+    raw_json        TEXT NOT NULL,
+    fingerprint     TEXT NOT NULL,
+    transaction_id  INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+    UNIQUE (account_id, fingerprint)
+);
+
+-- Storage for mods: documents keyed by (mod, collection, key).
+CREATE TABLE mod_data (
+    mod_id      TEXT NOT NULL,
+    collection  TEXT NOT NULL,
+    key         TEXT NOT NULL,
+    value_json  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (mod_id, collection, key)
+);
+
+CREATE VIEW v_import_rows AS
+SELECT r.id AS import_row_id, r.batch_id, r.account_id, b.file_name, b.parser, b.imported_at,
+       json_extract(r.raw_json, '$.date') AS date,
+       json_extract(r.raw_json, '$.amount_cents') AS amount_cents,
+       json_extract(r.raw_json, '$.payee') AS payee,
+       r.fingerprint, r.transaction_id
+FROM import_rows r
+JOIN import_batches b ON b.id = r.batch_id;
+"#;
 
 const V1: &str = r#"
 CREATE TABLE accounts (
