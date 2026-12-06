@@ -263,3 +263,47 @@ fn provider_missing_columns_is_reported_and_left_out() {
     let n = host.book().query("SELECT COUNT(*) AS n FROM i_suggestions").unwrap().rows[0]["n"].clone();
     assert_eq!(n, 0);
 }
+
+#[test]
+fn outcome_reports_whether_anything_changed() {
+    let (_d, mut host, chq, food, _, _) = setup("changed");
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+    let out = host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+    assert!(out.changed);
+    let list = host.command(Ctx::user(), "import-review", "list", json!({})).unwrap();
+    assert!(!list.changed, "a read-only command must not report changes");
+    let id = list.result[0]["transaction_id"].clone();
+    let ok = host
+        .command(Ctx::user(), "import-review", "approve", json!({"transaction_id": id, "category_id": food}))
+        .unwrap();
+    assert!(ok.changed);
+}
+
+#[test]
+fn categorizing_one_refreshes_suggestions_for_similar_payees() {
+    let (_d, mut host, chq, food, _, _) = setup("refresh");
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+
+    let frills = |host: &mut Host| -> Vec<Value> {
+        review(host, "list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["payee"].as_str().unwrap().starts_with("NO FRILLS"))
+            .cloned()
+            .collect()
+    };
+    let pending = frills(&mut host);
+    assert_eq!(pending.len(), 2);
+    assert!(pending.iter().all(|i| i["suggestion"].is_null()));
+
+    review(&mut host, "approve", json!({"transaction_id": pending[0]["transaction_id"], "category_id": food}));
+    let pending = frills(&mut host);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0]["suggestion"]["category_id"], food);
+
+    // Undoing the approval also undoes the refreshed suggestion.
+    host.book().undo(&Ctx::user(), UndoTarget::Last).unwrap();
+    assert!(frills(&mut host).iter().all(|i| i["suggestion"].is_null()));
+}

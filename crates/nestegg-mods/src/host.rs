@@ -25,6 +25,8 @@ struct Shared {
     queue: RefCell<VecDeque<Event>>,
     group: RefCell<Option<String>>,
     logs: RefCell<Vec<String>>,
+    /// Changes saved to the book; tells callers whether a request wrote.
+    writes: Cell<u64>,
 }
 
 impl Shared {
@@ -38,6 +40,9 @@ impl Shared {
 
     fn apply(&self, ctx: &Ctx, action: Action) -> nestegg_core::Result<Applied> {
         let applied = self.book.borrow_mut().apply(ctx, action)?;
+        if !applied.dry_run {
+            self.writes.set(self.writes.get() + 1);
+        }
         self.queue.borrow_mut().extend(applied.events.iter().cloned());
         Ok(applied)
     }
@@ -46,6 +51,11 @@ impl Shared {
 pub struct LoadedMod {
     pub manifest: Manifest,
     pub dir: PathBuf,
+    js: Option<Js>,
+}
+
+/// A mod's script runtime. Mods with only a UI have none.
+struct Js {
     // Field order matters: the context must drop before its runtime.
     context: Context,
     _runtime: Runtime,
@@ -62,6 +72,8 @@ pub struct ModProblem {
 #[derive(Serialize, Debug)]
 pub struct Outcome<T> {
     pub result: T,
+    /// Whether anything was saved, by the request or by mods reacting to it.
+    pub changed: bool,
     /// Errors from mods reacting to events. The request itself succeeded.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mod_errors: Vec<ModProblem>,
@@ -74,6 +86,7 @@ pub struct Host {
     mods: Vec<LoadedMod>,
     /// Mods that failed to load.
     pub problems: Vec<ModProblem>,
+    writes_at_begin: u64,
 }
 
 impl Host {
@@ -85,12 +98,24 @@ impl Host {
             queue: RefCell::new(VecDeque::new()),
             group: RefCell::new(None),
             logs: RefCell::new(Vec::new()),
+            writes: Cell::new(0),
         });
         let mut host = Host {
             shared,
             mods: Vec::new(),
             problems: Vec::new(),
+            writes_at_begin: 0,
         };
+        host.reload(mods_dir)?;
+        Ok(host)
+    }
+
+    /// Drop every loaded mod and load `mods_dir` again, e.g. after files
+    /// change. The book is kept.
+    pub fn reload(&mut self, mods_dir: &Path) -> Result<()> {
+        self.mods.clear();
+        self.problems.clear();
+        let host = self;
         let mut dirs: Vec<PathBuf> = match std::fs::read_dir(mods_dir) {
             Ok(rd) => rd
                 .filter_map(|e| e.ok())
@@ -115,7 +140,7 @@ impl Host {
             }
         }
         host.build_interfaces()?;
-        Ok(host)
+        Ok(())
     }
 
     /// Rebuild every `i_<interface>` view from the loaded mods: one row set
@@ -207,8 +232,42 @@ impl Host {
         if self.mods.iter().any(|m| m.manifest.id == manifest.id) {
             return Err(Error::Mod(format!("duplicate mod id '{}'", manifest.id)));
         }
-        let source = std::fs::read_to_string(dir.join(&manifest.entry))
-            .map_err(|e| Error::Mod(format!("{}: {e}", manifest.entry)))?;
+        let entry = manifest.entry.clone().or_else(|| {
+            dir.join("main.js").is_file().then(|| "main.js".to_string())
+        });
+        if let Some(ui) = &manifest.ui
+            && !dir.join(ui).is_file()
+        {
+            return Err(Error::Mod(format!("ui file '{ui}' not found")));
+        }
+        if entry.is_none() && manifest.ui.is_none() {
+            return Err(Error::Mod("mod has neither main.js nor a ui".into()));
+        }
+        let js = match entry {
+            Some(entry) => {
+                let source = std::fs::read_to_string(dir.join(&entry))
+                    .map_err(|e| Error::Mod(format!("{entry}: {e}")))?;
+                Some(self.start_js(&manifest, &entry, &source)?)
+            }
+            None => None,
+        };
+
+        for (name, select) in &manifest.views {
+            self.shared
+                .book
+                .borrow_mut()
+                .publish_view(&manifest.view_name(name), select)
+                .map_err(|e| Error::Mod(format!("view '{name}': {e}")))?;
+        }
+
+        Ok(LoadedMod {
+            manifest,
+            dir: dir.to_path_buf(),
+            js,
+        })
+    }
+
+    fn start_js(&self, manifest: &Manifest, entry: &str, source: &str) -> Result<Js> {
 
         let runtime = Runtime::new()?;
         runtime.set_memory_limit(MEMORY_LIMIT);
@@ -323,21 +382,10 @@ impl Host {
                 )?;
             }
             eval(&ctx, PRELUDE, "prelude")?;
-            eval(&ctx, &source, &manifest.entry)?;
+            eval(&ctx, source, entry)?;
             Ok(())
         })?;
-
-        for (name, select) in &manifest.views {
-            self.shared
-                .book
-                .borrow_mut()
-                .publish_view(&manifest.view_name(name), select)
-                .map_err(|e| Error::Mod(format!("view '{name}': {e}")))?;
-        }
-
-        Ok(LoadedMod {
-            manifest,
-            dir: dir.to_path_buf(),
+        Ok(Js {
             context,
             _runtime: runtime,
             deadline,
@@ -414,7 +462,38 @@ impl Host {
         Ok(self.finish(applied))
     }
 
-    fn begin(&self, ctx: &Ctx) {
+    /// A read-only query on behalf of a mod (e.g. its UI): views only.
+    pub fn mod_query(&mut self, mod_id: &str, sql: &str) -> Result<Value> {
+        self.find(mod_id)?;
+        let rows = self.shared.book.borrow_mut().query_views_only(sql)?.rows;
+        Ok(json!(rows))
+    }
+
+    /// An action on behalf of a mod (e.g. its UI), checked against the
+    /// mod's permissions. Mods then react to the events as usual.
+    pub fn mod_action(&mut self, mod_id: &str, action: Action) -> Result<Outcome<Applied>> {
+        self.require(mod_id, action.name())?;
+        self.apply(Ctx::new(format!("mod:{mod_id}")), action)
+    }
+
+    /// Fail unless `mod_id` is loaded and lists `action` in its permissions.
+    pub fn require(&self, mod_id: &str, action: &str) -> Result<()> {
+        let i = self.find(mod_id)?;
+        if self.mods[i].manifest.permissions.actions.iter().any(|a| a == action) {
+            Ok(())
+        } else {
+            Err(Error::Mod(format!(
+                "mod '{mod_id}' has no permission for '{action}'; add it to permissions.actions in manifest.json"
+            )))
+        }
+    }
+
+    pub fn get(&self, mod_id: &str) -> Option<&LoadedMod> {
+        self.mods.iter().find(|m| m.manifest.id == mod_id)
+    }
+
+    fn begin(&mut self, ctx: &Ctx) {
+        self.writes_at_begin = self.shared.writes.get();
         *self.shared.group.borrow_mut() = ctx.group_id.clone();
         self.shared.queue.borrow_mut().clear();
         self.shared.logs.borrow_mut().clear();
@@ -453,6 +532,7 @@ impl Host {
         *self.shared.group.borrow_mut() = None;
         Outcome {
             result,
+            changed: self.shared.writes.get() != self.writes_at_begin,
             mod_errors,
             logs: std::mem::take(&mut *self.shared.logs.borrow_mut()),
         }
@@ -470,9 +550,12 @@ impl Host {
 
     fn call(&self, i: usize, entry: &str, args: Value) -> Result<Value> {
         let m = &self.mods[i];
-        m.deadline.set(Instant::now() + CALL_TIMEOUT);
         let id = &m.manifest.id;
-        m.context.with(|ctx| {
+        let Some(js) = &m.js else {
+            return Err(Error::Mod(format!("{id} has no main.js")));
+        };
+        js.deadline.set(Instant::now() + CALL_TIMEOUT);
+        js.context.with(|ctx| {
             let f: Function = ctx.globals().get("__ne_call")?;
             match f.call::<_, String>((entry, args.to_string())) {
                 Ok(s) => Ok(serde_json::from_str(&s)?),

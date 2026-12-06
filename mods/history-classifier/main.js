@@ -1,6 +1,7 @@
 // History classifier.
 //
-// When transactions are imported, look at how you categorized the same or a
+// When transactions are imported, and again whenever you categorize one,
+// look at how you categorized the same or a
 // similar payee before and suggest the category you used most. Suggestions
 // are published in the view history_classifier_suggestions:
 //   transaction_id, category_id, category_name, confidence (0-1), reason
@@ -42,9 +43,9 @@ function best(byCat, excludeId) {
   return top ? { ...top, total } : null;
 }
 
-mod.onEvent = (name, payload) => {
-  if (name !== "transaction.imported") return;
-  const ids = payload.transaction_ids.map(Number).filter(Number.isInteger);
+/** Suggest (or re-suggest) a category for each transaction id. */
+function suggestFor(ids) {
+  ids = ids.map(Number).filter(Number.isInteger);
   if (ids.length === 0) return;
   const idList = ids.join(",");
 
@@ -64,6 +65,7 @@ mod.onEvent = (name, payload) => {
     SELECT transaction_id, payee, account_id FROM v_transactions
     WHERE transaction_id IN (${idList})`);
   for (const t of fresh) {
+    const key = String(t.transaction_id);
     let pick = best(exact.get(normalize(t.payee)), t.account_id);
     let how = "the same payee";
     let scale = 1;
@@ -72,14 +74,42 @@ mod.onEvent = (name, payload) => {
       how = `payees starting "${looseKey(t.payee)}"`;
       scale = 0.7;
     }
-    if (!pick) continue;
+    if (!pick) {
+      if (nestegg.db.get("suggestions", key)) nestegg.db.delete("suggestions", key);
+      continue;
+    }
     // Agreement among past choices, discounted until there are 3 of them.
     const confidence = (pick.n / pick.total) * Math.min(1, pick.total / 3) * scale;
-    nestegg.db.put("suggestions", String(t.transaction_id), {
+    const value = {
       category_id: pick.id,
       category_name: pick.name,
       confidence: Math.round(confidence * 100) / 100,
       reason: `${how} went to ${pick.name} ${pick.n} of ${pick.total} times`,
-    });
+    };
+    // Skip identical writes so the undo log stays small.
+    if (JSON.stringify(nestegg.db.get("suggestions", key)) !== JSON.stringify(value)) {
+      nestegg.db.put("suggestions", key, value);
+    }
   }
+}
+
+mod.onEvent = (name, payload) => {
+  if (name === "transaction.imported") {
+    suggestFor(payload.transaction_ids);
+    return;
+  }
+  if (name !== "transaction.changed" || payload.kind === "deleted") return;
+  // A categorization teaches us something: refresh suggestions for every
+  // uncategorized transaction with a similar payee.
+  const [changed] = nestegg.query(
+    `SELECT payee FROM v_transactions WHERE transaction_id = ${Number(payload.transaction_id)}`,
+  );
+  if (!changed) return;
+  const key = looseKey(changed.payee);
+  if (!key) return;
+  const waiting = nestegg.query(`
+    SELECT t.transaction_id, t.payee FROM v_transactions t
+    JOIN v_accounts a ON a.id = t.category_id
+    WHERE a.system_key = 'uncategorized'`);
+  suggestFor(waiting.filter((t) => looseKey(t.payee) === key).map((t) => t.transaction_id));
 };

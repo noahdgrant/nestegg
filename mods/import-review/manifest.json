@@ -5,7 +5,8 @@
   "description": "Keeps imported transactions in a review queue until you approve or change their category.",
   "kinds": [
     "job",
-    "command"
+    "command",
+    "view"
   ],
   "events": [
     "transaction.imported",
@@ -13,7 +14,8 @@
   ],
   "permissions": {
     "actions": [
-      "transaction.set_category"
+      "transaction.set_category",
+      "import.rows"
     ]
   },
   "views": {
@@ -27,5 +29,6 @@
       "confidence",
       "reason"
     ]
-  }
+  },
+  "ui": "view.html"
 }

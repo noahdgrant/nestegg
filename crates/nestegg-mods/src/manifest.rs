@@ -15,9 +15,14 @@ pub struct Manifest {
     /// What the mod does: `parser`, `classifier`, `job`, `command`.
     #[serde(default)]
     pub kinds: Vec<String>,
-    /// Script to run, relative to the mod folder.
-    #[serde(default = "default_entry")]
-    pub entry: String,
+    /// Script to run in the sandbox, relative to the mod folder. Defaults to
+    /// `main.js` when that file exists.
+    #[serde(default)]
+    pub entry: Option<String>,
+    /// HTML page for the mod's UI, shown in a sandboxed frame. Mods with a UI
+    /// can be placed in layouts.
+    #[serde(default)]
+    pub ui: Option<String>,
     #[serde(default)]
     pub permissions: Permissions,
     /// Events the mod's `onEvent` receives.
@@ -56,11 +61,7 @@ fn default_version() -> String {
     "0.1.0".into()
 }
 
-fn default_entry() -> String {
-    "main.js".into()
-}
-
-pub const KINDS: &[&str] = &["parser", "classifier", "job", "command"];
+pub const KINDS: &[&str] = &["parser", "classifier", "job", "command", "view"];
 pub const EVENTS: &[&str] = &["transaction.imported", "transaction.changed", "import.completed"];
 
 impl Manifest {
@@ -78,6 +79,14 @@ impl Manifest {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
         if !id_ok {
             out.push(format!("id '{}' must be lowercase letters, digits and -", self.id));
+        }
+        if self.kinds.iter().any(|k| k == "view") && self.ui.is_none() {
+            out.push("kind 'view' needs a \"ui\" page".into());
+        }
+        if let Some(ui) = &self.ui
+            && (ui.contains("..") || ui.starts_with('/'))
+        {
+            out.push(format!("ui '{ui}' must be a file inside the mod folder"));
         }
         if self.id == "i" {
             out.push("id 'i' is reserved for interface views".into());

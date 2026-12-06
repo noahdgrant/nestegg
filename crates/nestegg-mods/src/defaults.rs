@@ -21,6 +21,24 @@ pub const DEFAULT_MODS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("manifest.json", include_str!("../../../mods/import-review/manifest.json")),
             ("main.js", include_str!("../../../mods/import-review/main.js")),
+            ("view.html", include_str!("../../../mods/import-review/view.html")),
+            ("view.js", include_str!("../../../mods/import-review/view.js")),
+        ],
+    ),
+    (
+        "accounts-sidebar",
+        &[
+            ("manifest.json", include_str!("../../../mods/accounts-sidebar/manifest.json")),
+            ("index.html", include_str!("../../../mods/accounts-sidebar/index.html")),
+            ("sidebar.js", include_str!("../../../mods/accounts-sidebar/sidebar.js")),
+        ],
+    ),
+    (
+        "register",
+        &[
+            ("manifest.json", include_str!("../../../mods/register/manifest.json")),
+            ("index.html", include_str!("../../../mods/register/index.html")),
+            ("register.js", include_str!("../../../mods/register/register.js")),
         ],
     ),
 ];

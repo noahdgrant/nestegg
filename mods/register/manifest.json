@@ -1,0 +1,11 @@
+{
+  "id": "register",
+  "name": "Register",
+  "version": "0.1.0",
+  "description": "Transactions for the selected account, with running balance, category changes and manual entry.",
+  "kinds": ["view"],
+  "ui": "index.html",
+  "permissions": {
+    "actions": ["transaction.create", "transaction.set_category", "transaction.delete"]
+  }
+}

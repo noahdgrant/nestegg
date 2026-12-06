@@ -11,9 +11,11 @@ and you ask an AI agent to customize the rest: layouts, views, charts, classifie
 
 Spec: https://claude.ai/artifact/NcNZBeLeSDdTc6YhTvpxUY
 
+![Accounts page](docs/accounts.png)
+
 ## Status
 
-Working today (milestones 1 and 3 from the CLI; no UI yet):
+Working today (milestones 1, 3 and 4):
 
 - Accounts and double-entry transactions; the core rejects postings that don't sum to zero.
 - Simple form (account, amount, category) or detailed postings; no category means Uncategorized.
@@ -24,9 +26,23 @@ Working today (milestones 1 and 3 from the CLI; no UI yet):
 - Mods in `~/.config/nestegg/mods`, each in its own QuickJS sandbox with a 64 MB memory limit and a
   5 second time limit per call. No file, network or process access.
 - Default mods: `generic-csv` (column mapping saved per account), `history-classifier` (suggests
-  categories from past choices), `import-review` (queue of imported transactions to approve).
+  categories from past choices), `import-review` (queue of imported transactions to approve, with a
+  page to import files), `accounts-sidebar` and `register`.
+- Web UI (`nestegg serve`): pages built from `layouts/main.json`, each region a mod's page in a
+  sandboxed iframe. Editing a mod or the layout reloads the browser; a broken layout keeps the last
+  good one and shows the error.
 
-## Try it
+## Run the app
+
+```sh
+cargo run -q -- serve          # http://127.0.0.1:7420/
+```
+
+The book lives at `~/.local/share/nestegg/book.sqlite` and mods and layouts in `~/.config/nestegg`
+(override with `NESTEGG_BOOK` and `NESTEGG_CONFIG`). Default mods and the default layout are copied
+there on first run and never overwritten.
+
+## Try it from the command line
 
 ```sh
 export NESTEGG_BOOK=/tmp/demo.sqlite NESTEGG_CONFIG=/tmp/demo-config
@@ -63,6 +79,29 @@ A mod is a folder with `manifest.json` and `main.js`. It sets functions on `mod`
 | `nestegg.action(name, args)` | core actions listed in `permissions.actions` |
 | `nestegg.db.get/put/delete/list` | the mod's own documents, undoable |
 
+A mod with `"ui": "index.html"` in its manifest can be placed in a layout. Its page loads the kit and
+talks to the book through `nestegg`, with the same permissions as the mod:
+
+```html
+<link rel="stylesheet" href="/kit/kit.css">
+<script src="/kit/kit.js"></script>
+<script src="my-view.js"></script>
+```
+
+`nestegg.query`, `nestegg.action`, `nestegg.command` (the mod's own `main.js` commands),
+`nestegg.importFile`, `nestegg.state.get/set/on` (shared by every region on the page, e.g.
+`account_id`), `nestegg.onData` (called after any change), plus `el`, `money` and `parseMoney` helpers.
+See [kit.js](crates/nestegg-server/web/kit.js). Mod pages have no network access; scripts and styles must
+be files in the mod folder or the kit.
+
+Layouts (`~/.config/nestegg/layouts/main.json`):
+
+```json
+{ "title": "Nestegg",
+  "pages": [{ "id": "accounts", "title": "Accounts", "columns": "280px 1fr",
+              "regions": [{ "mod": "accounts-sidebar" }, { "mod": "register" }] }] }
+```
+
 Events: `transaction.imported`, `transaction.changed`, `import.completed`. Mods publish views from their
 documents with `views` in the manifest. `nestegg check` loads every mod and reports problems.
 
@@ -77,5 +116,6 @@ provides `suggestions` and the review queue uses it, so another classifier can b
 
 - `crates/nestegg-core`: ledger, import staging, mod storage, actions, undo, views
 - `crates/nestegg-mods`: mod host (QuickJS sandbox, permissions, event delivery)
-- `crates/nestegg-cli`: the `nestegg` binary (CLI, later the server and MCP)
-- `mods/`: default mods, copied into the config folder when missing
+- `crates/nestegg-server`: local web server, shell page and UI kit (`web/`)
+- `crates/nestegg-cli`: the `nestegg` binary (CLI and `serve`; MCP later)
+- `mods/`, `layouts/`: defaults, copied into the config folder when missing

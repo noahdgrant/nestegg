@@ -1,0 +1,9 @@
+{
+  "id": "accounts-sidebar",
+  "name": "Accounts",
+  "version": "0.1.0",
+  "description": "Account list with balances. Picking an account sets the page's account_id.",
+  "kinds": ["view"],
+  "ui": "index.html",
+  "permissions": { "actions": ["account.create"] }
+}

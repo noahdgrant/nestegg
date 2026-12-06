@@ -77,6 +77,11 @@ enum Command {
     },
     /// List installed mods and any that failed to load.
     Mods,
+    /// Start the app in your browser at http://127.0.0.1:PORT/.
+    Serve {
+        #[arg(long, default_value_t = 7420, env = "NESTEGG_PORT")]
+        port: u16,
+    },
     /// Check every mod loads; exits non-zero if any fails.
     Check,
     /// Run a read-only SQL query over the v_* views.
@@ -111,12 +116,15 @@ impl Cli {
         })
     }
 
-    fn mods_dir(&self) -> Result<PathBuf> {
+    fn config_dir(&self) -> Result<PathBuf> {
         Ok(match &self.config {
             Some(p) => p.clone(),
             None => home()?.join(".config/nestegg"),
-        }
-        .join("mods"))
+        })
+    }
+
+    fn mods_dir(&self) -> Result<PathBuf> {
+        Ok(self.config_dir()?.join("mods"))
     }
 
     fn ctx(&self, dry_run: bool) -> Ctx {
@@ -239,11 +247,20 @@ fn main() -> Result<()> {
         Command::Check => {
             let host = cli.open_host()?;
             let ok: Vec<&str> = host.mods().map(|m| m.manifest.id.as_str()).collect();
-            print(&json!({ "ok": ok, "failed": host.problems }))?;
-            if !host.problems.is_empty() {
+            let layout = nestegg_server::check_layout(&cli.config_dir()?).err();
+            print(&json!({ "ok": ok, "failed": host.problems, "layout_error": layout }))?;
+            if !host.problems.is_empty() || layout.is_some() {
                 std::process::exit(1);
             }
             Ok(())
+        }
+        Command::Serve { port } => {
+            let cfg = nestegg_server::Config {
+                book: cli.book_path()?,
+                config_dir: cli.config_dir()?,
+                port: *port,
+            };
+            tokio::runtime::Runtime::new()?.block_on(nestegg_server::serve(cfg))
         }
         Command::Query { sql } => print(&cli.open_book()?.query(sql)?.rows),
         Command::Balances => print(

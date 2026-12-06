@@ -1,0 +1,501 @@
+//! Local web server for Nestegg: serves the shell, the UI kit and each
+//! mod's UI, and answers the shell's API calls.
+//!
+//! Security model:
+//! - Binds to 127.0.0.1 only, and rejects requests whose Host header is not
+//!   localhost (blocks DNS-rebinding attacks from web pages).
+//! - Every API call needs a random token that only the shell page has.
+//! - Mod UIs run in sandboxed iframes with an opaque origin and a strict
+//!   Content-Security-Policy: no network access and no token. They reach the
+//!   book only by messaging the shell, which calls the API on their behalf
+//!   with their mod id, and the host checks that mod's permissions.
+
+mod assets;
+mod layout;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result};
+use axum::extract::{Path as UrlPath, Query, Request, State};
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use nestegg_core::{Action, Book, Ctx, UndoTarget};
+use nestegg_mods::{install_defaults, Host};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::{broadcast, oneshot};
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt as _;
+
+/// Check `layouts/main.json` in a config folder: Ok, or what is wrong.
+/// A missing layout is fine; the default is used.
+pub fn check_layout(config_dir: &Path) -> Result<(), String> {
+    if !config_dir.join("layouts/main.json").exists() {
+        return Ok(());
+    }
+    let mut s = layout::LayoutState::load(config_dir);
+    s.reload(config_dir);
+    match s.error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+pub struct Config {
+    pub book: PathBuf,
+    /// Holds `mods/` and `layouts/`.
+    pub config_dir: PathBuf,
+    pub port: u16,
+}
+
+type Job = Box<dyn FnOnce(&mut Host) + Send>;
+
+/// The host is single-threaded (it owns JavaScript runtimes), so it lives
+/// on its own thread and requests are sent to it as jobs.
+#[derive(Clone)]
+struct HostHandle(std::sync::mpsc::Sender<Job>);
+
+impl HostHandle {
+    async fn run<R, F>(&self, f: F) -> R
+    where
+        R: Send + 'static,
+        F: FnOnce(&mut Host) -> R + Send + 'static,
+    {
+        let (tx, rx) = oneshot::channel();
+        self.0
+            .send(Box::new(move |h| {
+                let _ = tx.send(f(h));
+            }))
+            .expect("host thread stopped");
+        rx.await.expect("host thread stopped")
+    }
+}
+
+#[derive(Clone)]
+struct AppState {
+    host: HostHandle,
+    token: Arc<str>,
+    port: u16,
+    events: broadcast::Sender<String>,
+    config_dir: Arc<Path>,
+    layout: Arc<Mutex<layout::LayoutState>>,
+}
+
+impl AppState {
+    fn mods_dir(&self) -> PathBuf {
+        self.config_dir.join("mods")
+    }
+
+    fn notify(&self, kind: &str) {
+        let _ = self.events.send(json!({ "type": kind }).to_string());
+    }
+}
+
+pub async fn serve(cfg: Config) -> Result<()> {
+    let mods_dir = cfg.config_dir.join("mods");
+    std::fs::create_dir_all(&mods_dir)
+        .with_context(|| format!("creating {}", mods_dir.display()))?;
+    for dir in install_defaults(&mods_dir)? {
+        eprintln!("installed default mod {}", dir.display());
+    }
+    layout::install_default(&cfg.config_dir)?;
+    if let Some(dir) = cfg.book.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(dir)?;
+    }
+
+    let host = start_host(cfg.book.clone(), mods_dir.clone())?;
+    let mut token_bytes = [0u8; 24];
+    getrandom::fill(&mut token_bytes).map_err(|e| anyhow::anyhow!("random token: {e}"))?;
+    let token: String = token_bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let (events, _) = broadcast::channel(64);
+    let state = AppState {
+        host,
+        token: token.into(),
+        port: cfg.port,
+        events,
+        config_dir: cfg.config_dir.clone().into(),
+        layout: Arc::new(Mutex::new(layout::LayoutState::load(&cfg.config_dir))),
+    };
+    let _watcher = watch_config(state.clone())?;
+
+    let api = Router::new()
+        .route("/state", get(api_state))
+        .route("/events", get(api_events))
+        .route("/undo", post(api_undo))
+        .route("/mod/{id}/query", post(api_query))
+        .route("/mod/{id}/action", post(api_action))
+        .route("/mod/{id}/command", post(api_command))
+        .route("/mod/{id}/import", post(api_import))
+        .layer(middleware::from_fn_with_state(state.clone(), require_token));
+
+    let app = Router::new()
+        .route("/", get(shell))
+        .route("/shell.js", get(|| async { js(assets::SHELL_JS) }))
+        .route("/kit/kit.js", get(|| async { js(assets::KIT_JS) }))
+        .route("/kit/kit.css", get(|| async { css(assets::KIT_CSS) }))
+        .route("/mods/{id}/{*file}", get(mod_file))
+        .nest("/api", api)
+        .layer(middleware::from_fn_with_state(state.clone(), require_local_host))
+        .with_state(state);
+
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], cfg.port));
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("binding {addr}"))?;
+    println!("Nestegg is running at http://127.0.0.1:{}/", cfg.port);
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+fn start_host(book_path: PathBuf, mods_dir: PathBuf) -> Result<HostHandle> {
+    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    std::thread::Builder::new()
+        .name("nestegg-host".into())
+        .spawn(move || {
+            let host = Book::open(&book_path)
+                .map_err(|e| format!("opening book {}: {e}", book_path.display()))
+                .and_then(|book| Host::load(book, &mods_dir).map_err(|e| e.to_string()));
+            let mut host = match host {
+                Ok(h) => {
+                    for p in &h.problems {
+                        eprintln!("warning: mod '{}' did not load: {}", p.mod_id, p.message);
+                    }
+                    let _ = ready_tx.send(Ok(()));
+                    h
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                    return;
+                }
+            };
+            for job in rx {
+                job(&mut host);
+            }
+        })?;
+    ready_rx
+        .recv()
+        .context("host thread exited")?
+        .map_err(anyhow::Error::msg)?;
+    Ok(HostHandle(tx))
+}
+
+/// Reload mods and layouts when files in the config folder change, then
+/// tell the shell to refresh.
+fn watch_config(state: AppState) -> Result<notify::RecommendedWatcher> {
+    use notify::Watcher;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(ev) = res
+            && !matches!(ev.kind, notify::EventKind::Access(_))
+        {
+            let _ = tx.send(());
+        }
+    })?;
+    watcher.watch(&state.config_dir, notify::RecursiveMode::Recursive)?;
+    tokio::spawn(async move {
+        while rx.recv().await.is_some() {
+            // Editors write files in several steps; wait for them to settle.
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            while rx.try_recv().is_ok() {}
+            let dir = state.mods_dir();
+            let result = state.host.run(move |h| h.reload(&dir).map_err(|e| e.to_string())).await;
+            if let Err(e) = result {
+                eprintln!("reloading mods failed: {e}");
+            }
+            state.layout.lock().unwrap().reload(&state.config_dir);
+            state.notify("reload");
+        }
+    });
+    Ok(watcher)
+}
+
+// ---- guards ----------------------------------------------------------------
+
+async fn require_local_host(State(s): State<AppState>, req: Request, next: Next) -> Response {
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    let ok = host == format!("127.0.0.1:{}", s.port) || host == format!("localhost:{}", s.port);
+    if !ok {
+        return (StatusCode::FORBIDDEN, "Nestegg only answers on localhost").into_response();
+    }
+    next.run(req).await
+}
+
+#[derive(Deserialize)]
+struct TokenQuery {
+    token: Option<String>,
+}
+
+async fn require_token(
+    State(s): State<AppState>,
+    Query(q): Query<TokenQuery>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let given = req
+        .headers()
+        .get("x-nestegg-token")
+        .and_then(|h| h.to_str().ok())
+        .map(str::to_owned)
+        // EventSource cannot set headers, so /events takes it in the query.
+        .or(q.token);
+    if given.as_deref() != Some(&*s.token) {
+        return (StatusCode::UNAUTHORIZED, "missing or wrong token").into_response();
+    }
+    next.run(req).await
+}
+
+// ---- pages and files -------------------------------------------------------
+
+fn js(body: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], body).into_response()
+}
+
+fn css(body: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], body).into_response()
+}
+
+async fn shell(State(s): State<AppState>) -> Response {
+    let html = assets::SHELL_HTML.replace("__NESTEGG_TOKEN__", &s.token);
+    let mut res = Html(html).into_response();
+    res.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; frame-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'",
+        ),
+    );
+    res
+}
+
+/// Serve a file from a mod's folder, sandboxed: an opaque origin (so no
+/// cookies, storage or token), scripts and styles only from this server, and
+/// no network connections at all.
+async fn mod_file(
+    State(s): State<AppState>,
+    UrlPath((id, file)): UrlPath<(String, String)>,
+) -> Response {
+    let dir = s.mods_dir().join(&id);
+    let path = dir.join(&file);
+    let (Ok(dir), Ok(path)) = (dir.canonicalize(), path.canonicalize()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !path.starts_with(&dir) || !path.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(bytes) = tokio::fs::read(&path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    };
+    let origin = format!("http://127.0.0.1:{0} http://localhost:{0}", s.port);
+    let csp = format!(
+        "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; \
+         script-src {origin}; style-src {origin} 'unsafe-inline'; img-src {origin} data:; \
+         font-src {origin}; connect-src 'none'; form-action 'none'; frame-ancestors {origin}"
+    );
+    let mut res = (StatusCode::OK, bytes).into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(v) = HeaderValue::from_str(&csp) {
+        h.insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    res
+}
+
+// ---- API -------------------------------------------------------------------
+
+struct ApiError(StatusCode, String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+fn bad(e: impl ToString) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, e.to_string())
+}
+
+type ApiResult = Result<Json<Value>, ApiError>;
+
+async fn api_state(State(s): State<AppState>) -> ApiResult {
+    let (views, problems) = s
+        .host
+        .run(|h| {
+            let views: Vec<Value> = h
+                .mods()
+                .filter_map(|m| {
+                    m.manifest.ui.as_ref().map(|ui| {
+                        json!({ "id": m.manifest.id, "name": m.manifest.name, "ui": ui })
+                    })
+                })
+                .collect();
+            (views, json!(h.problems))
+        })
+        .await;
+    let layout = s.layout.lock().unwrap();
+    Ok(Json(json!({
+        "layout": layout.good,
+        "layout_error": layout.error,
+        "views": views,
+        "problems": problems,
+    })))
+}
+
+async fn api_events(State(s): State<AppState>) -> impl IntoResponse {
+    let stream = BroadcastStream::new(s.events.subscribe()).filter_map(|m| {
+        m.ok()
+            .map(|data| Ok::<_, std::convert::Infallible>(SseEvent::default().data(data)))
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+async fn api_undo(State(s): State<AppState>) -> ApiResult {
+    let undone = s
+        .host
+        .run(|h| h.book().undo(&Ctx::user(), UndoTarget::Last))
+        .await
+        .map_err(bad)?;
+    s.notify("data");
+    Ok(Json(json!({ "undone": undone })))
+}
+
+#[derive(Deserialize)]
+struct QueryBody {
+    sql: String,
+}
+
+async fn api_query(
+    State(s): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Json(b): Json<QueryBody>,
+) -> ApiResult {
+    let rows = s
+        .host
+        .run(move |h| h.mod_query(&id, &b.sql))
+        .await
+        .map_err(bad)?;
+    Ok(Json(rows))
+}
+
+#[derive(Deserialize)]
+struct ActionBody {
+    name: String,
+    #[serde(default)]
+    args: Value,
+}
+
+async fn api_action(
+    State(s): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Json(b): Json<ActionBody>,
+) -> ApiResult {
+    let mut obj = if b.args.is_null() { json!({}) } else { b.args };
+    let Some(map) = obj.as_object_mut() else {
+        return Err(bad("args must be an object"));
+    };
+    map.insert("action".into(), json!(b.name));
+    let action: Action = serde_json::from_value(obj).map_err(bad)?;
+    let out = s
+        .host
+        .run(move |h| h.mod_action(&id, action).map(|o| json!(o)))
+        .await
+        .map_err(bad)?;
+    s.notify("data");
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct CommandBody {
+    command: String,
+    #[serde(default)]
+    args: Value,
+}
+
+async fn api_command(
+    State(s): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Json(b): Json<CommandBody>,
+) -> ApiResult {
+    let args = if b.args.is_null() { json!({}) } else { b.args };
+    let out = s
+        .host
+        .run(move |h| {
+            h.command(Ctx::new(format!("mod:{id}")), &id, &b.command, args)
+                .map(|o| json!(o))
+        })
+        .await
+        .map_err(bad)?;
+    // Only announce real changes: views refresh on "data", and a read-only
+    // command like "list" announcing would make them refresh forever.
+    if out["changed"] == json!(true) {
+        s.notify("data");
+    }
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct ImportBody {
+    account_id: i64,
+    #[serde(default = "default_parser")]
+    parser: String,
+    file_name: String,
+    text: String,
+    #[serde(default)]
+    mapping: Option<Value>,
+}
+
+fn default_parser() -> String {
+    "generic-csv".into()
+}
+
+async fn api_import(
+    State(s): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Json(b): Json<ImportBody>,
+) -> ApiResult {
+    let out = s
+        .host
+        .run(move |h| {
+            h.require(&id, "import.rows")?;
+            let mut options = json!({});
+            if let Some(m) = b.mapping {
+                options["mapping"] = m;
+            }
+            h.import_file(
+                Ctx::new(format!("mod:{id}")),
+                b.account_id,
+                &b.parser,
+                &b.file_name,
+                &b.text,
+                options,
+            )
+            .map(|o| json!(o))
+        })
+        .await
+        .map_err(bad)?;
+    s.notify("data");
+    Ok(Json(out))
+}
