@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 
 pub const FILE: &str = "settings.json";
@@ -17,7 +17,9 @@ pub fn read(config_dir: &Path) -> Result<Map<String, Value>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     };
-    match serde_json::from_str(&text).with_context(|| format!("{} is not valid JSON", path.display()))? {
+    match serde_json::from_str(&text)
+        .with_context(|| format!("{} is not valid JSON", path.display()))?
+    {
         Value::Object(m) => Ok(m),
         _ => bail!("{} must hold a JSON object", path.display()),
     }
@@ -57,17 +59,28 @@ pub fn disabled_plugins(config_dir: &Path) -> Result<BTreeSet<String>> {
 
 /// Turn a plugin on or off. Returns whether anything changed.
 pub fn set_plugin_enabled(config_dir: &Path, id: &str, enabled: bool) -> Result<bool> {
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
         bail!("'{id}' is not a plugin id: ids are lowercase letters, digits and -");
     }
     let mut off = disabled_plugins(config_dir)?;
-    let changed = if enabled { off.remove(id) } else { off.insert(id.to_string()) };
+    let changed = if enabled {
+        off.remove(id)
+    } else {
+        off.insert(id.to_string())
+    };
     if changed {
         let mut settings = read(config_dir)?;
         if off.is_empty() {
             settings.remove("disabled_plugins");
         } else {
-            settings.insert("disabled_plugins".into(), off.into_iter().map(Value::String).collect());
+            settings.insert(
+                "disabled_plugins".into(),
+                off.into_iter().map(Value::String).collect(),
+            );
         }
         write(config_dir, &settings)?;
     }
@@ -83,11 +96,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nestegg-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(FILE), r#"{"auto_update_defaults": false, "theme": "x"}"#).unwrap();
+        std::fs::write(
+            dir.join(FILE),
+            r#"{"auto_update_defaults": false, "theme": "x"}"#,
+        )
+        .unwrap();
 
         assert!(set_plugin_enabled(&dir, "budget", false).unwrap());
-        assert!(!set_plugin_enabled(&dir, "budget", false).unwrap(), "already off");
-        assert_eq!(disabled_plugins(&dir).unwrap(), BTreeSet::from(["budget".to_string()]));
+        assert!(
+            !set_plugin_enabled(&dir, "budget", false).unwrap(),
+            "already off"
+        );
+        assert_eq!(
+            disabled_plugins(&dir).unwrap(),
+            BTreeSet::from(["budget".to_string()])
+        );
         assert!(!auto_update(&dir).unwrap());
         assert_eq!(read(&dir).unwrap()["theme"], "x");
 
@@ -102,7 +125,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nestegg-settings-bad-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(FILE), r#"{"disabled_plugins": "budget"}"#).unwrap();
-        assert!(disabled_plugins(&dir).unwrap_err().to_string().contains("list of plugin ids"));
+        assert!(
+            disabled_plugins(&dir)
+                .unwrap_err()
+                .to_string()
+                .contains("list of plugin ids")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

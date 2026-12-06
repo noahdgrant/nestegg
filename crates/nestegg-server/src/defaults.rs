@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use nestegg_plugins::DEFAULT_PLUGINS;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -63,9 +63,21 @@ impl Report {
     /// One line per change, for startup messages.
     pub fn changes(&self) -> Vec<String> {
         let mut out = Vec::new();
-        out.extend(self.installed.iter().map(|m| format!("installed default plugin {m}")));
-        out.extend(self.updated.iter().map(|m| format!("updated default plugin {m}")));
-        out.extend(self.pages_added.iter().map(|p| format!("added page {p} to the layout")));
+        out.extend(
+            self.installed
+                .iter()
+                .map(|m| format!("installed default plugin {m}")),
+        );
+        out.extend(
+            self.updated
+                .iter()
+                .map(|m| format!("updated default plugin {m}")),
+        );
+        out.extend(
+            self.pages_added
+                .iter()
+                .map(|p| format!("added page {p} to the layout")),
+        );
         out
     }
 }
@@ -74,7 +86,11 @@ impl Report {
 /// `auto_update_defaults` is off.
 pub fn on_start(config_dir: &Path) -> Result<Report> {
     rename_mods_to_plugins(config_dir)?;
-    let mode = if crate::settings::auto_update(config_dir)? { Mode::Update } else { Mode::Install };
+    let mode = if crate::settings::auto_update(config_dir)? {
+        Mode::Update
+    } else {
+        Mode::Install
+    };
     update(config_dir, mode, &[])
 }
 
@@ -84,7 +100,8 @@ pub fn on_start(config_dir: &Path) -> Result<Report> {
 fn rename_mods_to_plugins(config_dir: &Path) -> Result<()> {
     let (old, new) = (config_dir.join("mods"), config_dir.join("plugins"));
     if old.is_dir() && !new.exists() {
-        std::fs::rename(&old, &new).with_context(|| format!("renaming {} to {}", old.display(), new.display()))?;
+        std::fs::rename(&old, &new)
+            .with_context(|| format!("renaming {} to {}", old.display(), new.display()))?;
     }
     let Ok(entries) = std::fs::read_dir(config_dir.join("layouts")) else {
         return Ok(());
@@ -93,10 +110,18 @@ fn rename_mods_to_plugins(config_dir: &Path) -> Result<()> {
         if path.extension().is_none_or(|x| x != "json") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let Ok(mut layout) = serde_json::from_str::<Value>(&text) else { continue };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(mut layout) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
         let mut renamed = false;
-        let regions = layout["pages"].as_array_mut().into_iter().flatten().filter_map(|p| p["regions"].as_array_mut());
+        let regions = layout["pages"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["regions"].as_array_mut());
         for region in regions.flatten().filter_map(|r| r.as_object_mut()) {
             if !region.contains_key("plugin")
                 && let Some(id) = region.remove("mod")
@@ -119,11 +144,15 @@ pub fn update(config_dir: &Path, mode: Mode, force: &[String]) -> Result<Report>
     for id in force {
         if !DEFAULT_PLUGINS.iter().any(|(m, _)| m == id) {
             let names: Vec<&str> = DEFAULT_PLUGINS.iter().map(|(m, _)| *m).collect();
-            bail!("{id} is not a default plugin; default plugins: {}", names.join(", "));
+            bail!(
+                "{id} is not a default plugin; default plugins: {}",
+                names.join(", ")
+            );
         }
     }
     let plugins_dir = config_dir.join("plugins");
-    std::fs::create_dir_all(&plugins_dir).with_context(|| format!("creating {}", plugins_dir.display()))?;
+    std::fs::create_dir_all(&plugins_dir)
+        .with_context(|| format!("creating {}", plugins_dir.display()))?;
     let record_path = config_dir.join(RECORD);
     let mut record: Record = match std::fs::read_to_string(&record_path) {
         Ok(t) => serde_json::from_str(&t).unwrap_or_default(),
@@ -137,7 +166,10 @@ pub fn update(config_dir: &Path, mode: Mode, force: &[String]) -> Result<Report>
 
     for (id, files) in DEFAULT_PLUGINS {
         let id = id.to_string();
-        let new: Files = files.iter().map(|(n, c)| (n.to_string(), hash(c.as_bytes()))).collect();
+        let new: Files = files
+            .iter()
+            .map(|(n, c)| (n.to_string(), hash(c.as_bytes())))
+            .collect();
         let dir = plugins_dir.join(&id);
         let forced = force.contains(&id);
         let recorded = record.plugins.get(&id).cloned();
@@ -185,10 +217,16 @@ pub fn update(config_dir: &Path, mode: Mode, force: &[String]) -> Result<Report>
             record.plugins.insert(id.clone(), new);
             report.updated.push(id);
         } else {
-            let why = if recorded.is_some() { "edited" } else { "differs from this version's default" };
+            let why = if recorded.is_some() {
+                "edited"
+            } else {
+                "differs from this version's default"
+            };
             report.kept.push(Kept {
                 plugin_id: id.clone(),
-                reason: format!("{why}; `nestegg update --force {id}` replaces it and backs up your copy"),
+                reason: format!(
+                    "{why}; `nestegg update --force {id}` replaces it and backs up your copy"
+                ),
             });
         }
     }
@@ -197,12 +235,19 @@ pub fn update(config_dir: &Path, mode: Mode, force: &[String]) -> Result<Report>
 
     let text = serde_json::to_string_pretty(&record)? + "\n";
     if std::fs::read_to_string(&record_path).ok().as_deref() != Some(text.as_str()) {
-        std::fs::write(&record_path, text).with_context(|| format!("writing {}", record_path.display()))?;
+        std::fs::write(&record_path, text)
+            .with_context(|| format!("writing {}", record_path.display()))?;
     }
     Ok(report)
 }
 
-fn pages(config_dir: &Path, plugins_dir: &Path, mode: Mode, record: &mut Record, report: &mut Report) -> Result<()> {
+fn pages(
+    config_dir: &Path,
+    plugins_dir: &Path,
+    mode: Mode,
+    record: &mut Record,
+    report: &mut Report,
+) -> Result<()> {
     let dir = config_dir.join("layouts");
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("main.json");
@@ -223,17 +268,22 @@ fn pages(config_dir: &Path, plugins_dir: &Path, mode: Mode, record: &mut Record,
     if mode == Mode::Install {
         return Ok(());
     }
-    let mut layout: Value = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| {
-        serde_json::from_str(&t).map_err(|e| e.to_string())
-    }) {
+    let mut layout: Value = match std::fs::read_to_string(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+    {
         Ok(v) => v,
         Err(e) => {
-            report.layout_error = Some(format!("{}: {e}; new pages were not added", path.display()));
+            report.layout_error =
+                Some(format!("{}: {e}; new pages were not added", path.display()));
             return Ok(());
         }
     };
     let Some(user_pages) = layout.get_mut("pages").and_then(Value::as_array_mut) else {
-        report.layout_error = Some(format!("{} has no pages list; new pages were not added", path.display()));
+        report.layout_error = Some(format!(
+            "{} has no pages list; new pages were not added",
+            path.display()
+        ));
         return Ok(());
     };
     let mut changed = false;
@@ -270,7 +320,8 @@ fn write_plugin(dir: &Path, files: &[(&str, &str)]) -> Result<()> {
     for (name, contents) in files {
         let path = dir.join(name);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(*contents) {
-            std::fs::write(&path, contents).with_context(|| format!("writing {}", path.display()))?;
+            std::fs::write(&path, contents)
+                .with_context(|| format!("writing {}", path.display()))?;
         }
     }
     Ok(())
@@ -325,7 +376,10 @@ mod tests {
         fn new(name: &str) -> Self {
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let p = std::env::temp_dir().join(format!("nestegg-defaults-{name}-{}-{n}", std::process::id()));
+            let p = std::env::temp_dir().join(format!(
+                "nestegg-defaults-{name}-{}-{n}",
+                std::process::id()
+            ));
             let _ = std::fs::remove_dir_all(&p);
             Dir(p)
         }
@@ -343,11 +397,26 @@ mod tests {
         std::fs::write(dir.join(RECORD), serde_json::to_string(r).unwrap()).unwrap();
     }
     fn page_ids(dir: &Path) -> Vec<String> {
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("layouts/main.json")).unwrap()).unwrap();
-        v["pages"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect()
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("layouts/main.json")).unwrap())
+                .unwrap();
+        v["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["id"].as_str().unwrap().to_string())
+            .collect()
     }
     fn default_file(id: &str, name: &str) -> &'static str {
-        DEFAULT_PLUGINS.iter().find(|(m, _)| *m == id).unwrap().1.iter().find(|(n, _)| *n == name).unwrap().1
+        DEFAULT_PLUGINS
+            .iter()
+            .find(|(m, _)| *m == id)
+            .unwrap()
+            .1
+            .iter()
+            .find(|(n, _)| *n == name)
+            .unwrap()
+            .1
     }
     /// Pretend an older version of `id` was installed: its main file differs
     /// and it had an extra file, and the record says that's what we wrote.
@@ -367,11 +436,17 @@ mod tests {
         let d = Dir::new("fresh");
         let r = on_start(&d.0).unwrap();
         assert_eq!(r.installed.len(), DEFAULT_PLUGINS.len());
-        assert!(r.pages_added.is_empty(), "the layout is new, so its pages aren't 'added'");
+        assert!(
+            r.pages_added.is_empty(),
+            "the layout is new, so its pages aren't 'added'"
+        );
         assert_eq!(page_ids(&d.0), ["accounts", "review", "budget", "spending"]);
         assert_eq!(record(&d.0).pages.len(), 4);
         let again = on_start(&d.0).unwrap();
-        assert!(again.changes().is_empty() && again.kept.is_empty(), "{again:?}");
+        assert!(
+            again.changes().is_empty() && again.kept.is_empty(),
+            "{again:?}"
+        );
     }
 
     #[test]
@@ -385,16 +460,32 @@ mod tests {
 
         let r = on_start(&d.0).unwrap();
         assert_eq!(r.updated, ["budget"]);
-        assert_eq!(std::fs::read_to_string(d.0.join("plugins/budget/main.js")).unwrap(), default_file("budget", "main.js"));
-        assert!(!d.0.join("plugins/budget/old.js").exists(), "files dropped from the default are removed");
+        assert_eq!(
+            std::fs::read_to_string(d.0.join("plugins/budget/main.js")).unwrap(),
+            default_file("budget", "main.js")
+        );
+        assert!(
+            !d.0.join("plugins/budget/old.js").exists(),
+            "files dropped from the default are removed"
+        );
         assert_eq!(r.kept.len(), 1);
         assert_eq!(r.kept[0].plugin_id, "spending-chart");
-        assert!(r.kept[0].reason.starts_with("edited"), "{}", r.kept[0].reason);
-        assert_eq!(std::fs::read_to_string(d.0.join("plugins/spending-chart/chart.js")).unwrap(), "// mine\n");
+        assert!(
+            r.kept[0].reason.starts_with("edited"),
+            "{}",
+            r.kept[0].reason
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.0.join("plugins/spending-chart/chart.js")).unwrap(),
+            "// mine\n"
+        );
 
         let r = update(&d.0, Mode::Update, &["spending-chart".into()]).unwrap();
         assert_eq!(r.updated, ["spending-chart"]);
-        assert_eq!(std::fs::read_to_string(r.backups[0].join("chart.js")).unwrap(), "// mine\n");
+        assert_eq!(
+            std::fs::read_to_string(r.backups[0].join("chart.js")).unwrap(),
+            "// mine\n"
+        );
         assert_eq!(
             std::fs::read_to_string(d.0.join("plugins/spending-chart/chart.js")).unwrap(),
             default_file("spending-chart", "chart.js")
@@ -402,7 +493,9 @@ mod tests {
         assert!(!d.0.join("plugins/spending-chart/old.js").exists());
         assert!(on_start(&d.0).unwrap().kept.is_empty());
 
-        let err = update(&d.0, Mode::Update, &["nope".into()]).unwrap_err().to_string();
+        let err = update(&d.0, Mode::Update, &["nope".into()])
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("not a default plugin"), "{err}");
     }
 
@@ -412,8 +505,12 @@ mod tests {
         on_start(&d.0).unwrap();
         std::fs::remove_dir_all(d.0.join("plugins/history-classifier")).unwrap();
         let path = d.0.join("layouts/main.json");
-        let mut layout: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        layout["pages"].as_array_mut().unwrap().retain(|p| p["id"] != "spending");
+        let mut layout: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        layout["pages"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|p| p["id"] != "spending");
         std::fs::write(&path, layout.to_string()).unwrap();
 
         let r = on_start(&d.0).unwrap();
@@ -436,7 +533,8 @@ mod tests {
         std::fs::remove_dir_all(d.0.join("plugins/spending-chart")).unwrap();
         std::fs::write(d.0.join("plugins/register/register.js"), "// old\n").unwrap();
         let path = d.0.join("layouts/main.json");
-        let mut layout: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut layout: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         layout["pages"].as_array_mut().unwrap().truncate(2);
         layout["title"] = "Our money".into();
         std::fs::write(&path, layout.to_string()).unwrap();
@@ -448,8 +546,15 @@ mod tests {
         let layout: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(layout["title"], "Our money");
         assert_eq!(r.kept.len(), 1);
-        assert!(r.kept[0].reason.starts_with("differs"), "{}", r.kept[0].reason);
-        assert_eq!(std::fs::read_to_string(d.0.join("plugins/register/register.js")).unwrap(), "// old\n");
+        assert!(
+            r.kept[0].reason.starts_with("differs"),
+            "{}",
+            r.kept[0].reason
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.0.join("plugins/register/register.js")).unwrap(),
+            "// old\n"
+        );
     }
 
     #[test]
@@ -457,16 +562,32 @@ mod tests {
         let d = Dir::new("off");
         on_start(&d.0).unwrap();
         install_old_version(&d.0, "budget", "main.js");
-        std::fs::write(d.0.join(crate::settings::FILE), r#"{"auto_update_defaults": false}"#).unwrap();
+        std::fs::write(
+            d.0.join(crate::settings::FILE),
+            r#"{"auto_update_defaults": false}"#,
+        )
+        .unwrap();
         assert!(!crate::settings::auto_update(&d.0).unwrap());
         let r = on_start(&d.0).unwrap();
         assert!(r.changes().is_empty() && r.kept.is_empty(), "{r:?}");
-        assert_eq!(std::fs::read_to_string(d.0.join("plugins/budget/main.js")).unwrap(), "// old version\n");
+        assert_eq!(
+            std::fs::read_to_string(d.0.join("plugins/budget/main.js")).unwrap(),
+            "// old version\n"
+        );
         // `nestegg update` still updates on request.
         assert_eq!(update(&d.0, Mode::Update, &[]).unwrap().updated, ["budget"]);
 
-        std::fs::write(d.0.join(crate::settings::FILE), r#"{"auto_update_defaults": "yes"}"#).unwrap();
-        assert!(crate::settings::auto_update(&d.0).unwrap_err().to_string().contains("must be true or false"));
+        std::fs::write(
+            d.0.join(crate::settings::FILE),
+            r#"{"auto_update_defaults": "yes"}"#,
+        )
+        .unwrap();
+        assert!(
+            crate::settings::auto_update(&d.0)
+                .unwrap_err()
+                .to_string()
+                .contains("must be true or false")
+        );
     }
 
     #[test]
@@ -476,19 +597,29 @@ mod tests {
         // Make it look like an install from before the rename.
         std::fs::rename(d.0.join("plugins"), d.0.join("mods")).unwrap();
         let layout = d.0.join("layouts/main.json");
-        let old = std::fs::read_to_string(&layout).unwrap().replace("\"plugin\":", "\"mod\":");
+        let old = std::fs::read_to_string(&layout)
+            .unwrap()
+            .replace("\"plugin\":", "\"mod\":");
         std::fs::write(&layout, old).unwrap();
         let mut r = record(&d.0);
         let ids: Vec<String> = r.plugins.keys().cloned().collect();
-        let text = serde_json::to_string(&r).unwrap().replace("\"plugins\":", "\"mods\":");
+        let text = serde_json::to_string(&r)
+            .unwrap()
+            .replace("\"plugins\":", "\"mods\":");
         std::fs::write(d.0.join(RECORD), text).unwrap();
 
         let report = on_start(&d.0).unwrap();
         assert!(!d.0.join("mods").exists());
         assert!(d.0.join("plugins/budget/manifest.json").is_file());
-        assert!(report.installed.is_empty() && report.updated.is_empty(), "{report:?}");
+        assert!(
+            report.installed.is_empty() && report.updated.is_empty(),
+            "{report:?}"
+        );
         let text = std::fs::read_to_string(&layout).unwrap();
-        assert!(text.contains("\"plugin\": \"budget\"") && !text.contains("\"mod\""), "{text}");
+        assert!(
+            text.contains("\"plugin\": \"budget\"") && !text.contains("\"mod\""),
+            "{text}"
+        );
         r = record(&d.0);
         assert_eq!(r.plugins.keys().cloned().collect::<Vec<_>>(), ids);
     }

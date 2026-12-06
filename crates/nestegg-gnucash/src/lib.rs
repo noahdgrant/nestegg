@@ -6,14 +6,14 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use nestegg_core::{Action, Book, Ctx};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub mod read;
 
-pub use read::{read, Account, GnuCash, Price, Split, Txn};
+pub use read::{Account, GnuCash, Price, Split, Txn, read};
 
 /// What the import did, or would do for a dry run.
 #[derive(Serialize, Debug)]
@@ -74,7 +74,8 @@ fn kind(gnucash_type: &str) -> Option<&'static str> {
 
 /// GnuCash's own "no category" accounts, made when a transaction doesn't balance.
 fn is_suspense(a: &Account, root: Option<&str>) -> bool {
-    a.parent.as_deref() == root && (a.name.starts_with("Imbalance-") || a.name.starts_with("Orphan-"))
+    a.parent.as_deref() == root
+        && (a.name.starts_with("Imbalance-") || a.name.starts_with("Orphan-"))
 }
 
 fn cents(n: i64, d: i64, what: impl Fn() -> String) -> Result<i64> {
@@ -91,20 +92,30 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
         Ok(book.query(sql)?.rows[0]["n"].as_i64().unwrap_or(0))
     };
     let existing = count(book, "SELECT COUNT(*) AS n FROM v_transactions")?
-        + count(book, "SELECT COUNT(*) AS n FROM v_accounts WHERE system_key IS NULL")?;
+        + count(
+            book,
+            "SELECT COUNT(*) AS n FROM v_accounts WHERE system_key IS NULL",
+        )?;
     if existing > 0 {
         bail!(
             "this book already has accounts or transactions; import GnuCash into a new book, \
              e.g. `nestegg --book ~/nestegg-from-gnucash.sqlite import-gnucash <file>`"
         );
     }
-    let uncategorized = book.query("SELECT id FROM v_accounts WHERE system_key = 'uncategorized'")?.rows[0]["id"]
+    let uncategorized = book
+        .query("SELECT id FROM v_accounts WHERE system_key = 'uncategorized'")?
+        .rows[0]["id"]
         .as_i64()
         .ok_or_else(|| anyhow!("the book has no Uncategorized account"))?;
     let book_currency = g.currency.clone();
 
-    let by_guid: HashMap<&str, &Account> = g.accounts.iter().map(|a| (a.guid.as_str(), a)).collect();
-    let root = g.accounts.iter().find(|a| a.kind == "ROOT").map(|a| a.guid.as_str());
+    let by_guid: HashMap<&str, &Account> =
+        g.accounts.iter().map(|a| (a.guid.as_str(), a)).collect();
+    let root = g
+        .accounts
+        .iter()
+        .find(|a| a.kind == "ROOT")
+        .map(|a| a.guid.as_str());
     let path = |guid: &str| -> String {
         let mut names = Vec::new();
         let mut cur = by_guid.get(guid).copied();
@@ -137,13 +148,18 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
         let why = match kind(&a.kind) {
             None => Some(format!("{} accounts aren't supported", a.kind)),
             // A commodity that isn't a currency (a stock) is "space:id".
-            Some(_) if a.commodity.contains(':') || nestegg_core::check_currency(&a.commodity).is_err() => {
+            Some(_)
+                if a.commodity.contains(':')
+                    || nestegg_core::check_currency(&a.commodity).is_err() =>
+            {
                 Some(format!("holds {}, which isn't a currency", a.commodity))
             }
             Some(_) => None,
         };
         match why {
-            Some(why) if used.contains_key(a.guid.as_str()) => problems.push(format!("{}: {why}", path(&a.guid))),
+            Some(why) if used.contains_key(a.guid.as_str()) => {
+                problems.push(format!("{}: {why}", path(&a.guid)))
+            }
             Some(why) => skipped.push(format!("{} (no transactions): {why}", path(&a.guid))),
             None => importable.push(a),
         }
@@ -180,7 +196,10 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
         if suspense(guid) {
             return book_currency.clone(); // becomes Uncategorized, in the book's currency
         }
-        by_guid.get(guid).map(|a| a.commodity.clone()).unwrap_or_default()
+        by_guid
+            .get(guid)
+            .map(|a| a.commodity.clone())
+            .unwrap_or_default()
     };
     for t in &g.transactions {
         let what = || format!("transaction on {} \"{}\"", t.date, t.description.trim());
@@ -236,14 +255,26 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
             (Some(n), None) => Some(format!("No. {n}")),
             (None, m) => m.clone(),
         };
-        txns.push((t.date.clone(), t.description.trim().to_string(), memo, postings));
+        txns.push((
+            t.date.clone(),
+            t.description.trim().to_string(),
+            memo,
+            postings,
+        ));
     }
     if !problems.is_empty() {
         bail!("can't import this book:\n- {}", problems.join("\n- "));
     }
-    let actions_ignored = g.transactions.iter().flat_map(|t| &t.splits).filter(|s| s.action.is_some()).count();
+    let actions_ignored = g
+        .transactions
+        .iter()
+        .flat_map(|t| &t.splits)
+        .filter(|s| s.action.is_some())
+        .count();
     if actions_ignored > 0 {
-        notes.push(format!("{actions_ignored} split action fields (GnuCash's \"Action\" column) were not imported"));
+        notes.push(format!(
+            "{actions_ignored} split action fields (GnuCash's \"Action\" column) were not imported"
+        ));
     }
     if !g.budgets.is_empty() {
         notes.push(format!(
@@ -252,16 +283,28 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
         ));
     }
     if g.empty_budgets > 0 {
-        notes.push(format!("{} empty GnuCash budget(s) skipped", g.empty_budgets));
+        notes.push(format!(
+            "{} empty GnuCash budget(s) skipped",
+            g.empty_budgets
+        ));
     }
     if g.scheduled > 0 {
-        notes.push(format!("{} scheduled transactions were not imported", g.scheduled));
+        notes.push(format!(
+            "{} scheduled transactions were not imported",
+            g.scheduled
+        ));
     }
     if g.other_prices > 0 {
-        notes.push(format!("{} stock and fund prices were not imported", g.other_prices));
+        notes.push(format!(
+            "{} stock and fund prices were not imported",
+            g.other_prices
+        ));
     }
     if g.business > 0 {
-        notes.push(format!("{} business records (customers, invoices, ...) were not imported", g.business));
+        notes.push(format!(
+            "{} business records (customers, invoices, ...) were not imported",
+            g.business
+        ));
     }
 
     let mut dates: Vec<&String> = txns.iter().map(|t| &t.0).collect();

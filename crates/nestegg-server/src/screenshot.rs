@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use chromiumoxide::browser::{Browser, BrowserConfig};
 use chromiumoxide::cdp::browser_protocol::emulation::MediaFeature;
 use chromiumoxide::handler::viewport::Viewport;
@@ -12,7 +12,7 @@ use chromiumoxide::page::ScreenshotParams;
 use futures_util::StreamExt;
 use serde::Serialize;
 
-use crate::{layout, page_errors, Config};
+use crate::{Config, layout, page_errors};
 
 pub struct Options {
     /// Layout page id; the first page when `None`.
@@ -48,26 +48,46 @@ pub enum Step {
 /// `click` and `fill` take `"plugin": "<id>"` to pick a region; otherwise the
 /// first region with a match is used.
 pub fn parse_steps(v: &serde_json::Value) -> Result<Vec<Step>> {
-    let items = v.as_array().ok_or_else(|| anyhow!("steps must be a JSON array"))?;
+    let items = v
+        .as_array()
+        .ok_or_else(|| anyhow!("steps must be a JSON array"))?;
     items
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let obj = s.as_object().ok_or_else(|| anyhow!("step {}: must be an object", i + 1))?;
+            let obj = s
+                .as_object()
+                .ok_or_else(|| anyhow!("step {}: must be an object", i + 1))?;
             if let Some(ms) = obj.get("wait") {
-                return ms.as_u64().map(Step::Wait).ok_or_else(|| anyhow!("step {}: wait takes milliseconds", i + 1));
+                return ms
+                    .as_u64()
+                    .map(Step::Wait)
+                    .ok_or_else(|| anyhow!("step {}: wait takes milliseconds", i + 1));
             }
             if let Some(name) = obj.get("shot") {
                 let name = name.as_str().unwrap_or_default();
-                if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-                    bail!("step {}: shot takes a name of letters, digits, - and _", i + 1);
+                if name.is_empty()
+                    || !name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    bail!(
+                        "step {}: shot takes a name of letters, digits, - and _",
+                        i + 1
+                    );
                 }
                 return Ok(Step::Shot(name.to_string()));
             }
-            if ["click", "fill", "state"].iter().any(|k| obj.contains_key(*k)) {
+            if ["click", "fill", "state"]
+                .iter()
+                .any(|k| obj.contains_key(*k))
+            {
                 return Ok(Step::Act(s.clone()));
             }
-            bail!("step {}: expected click, fill, state, wait or shot, got {s}", i + 1)
+            bail!(
+                "step {}: expected click, fill, state, wait or shot, got {s}",
+                i + 1
+            )
         })
         .collect()
 }
@@ -108,7 +128,10 @@ pub async fn screenshot(cfg: Config, opts: Options) -> Result<Shot> {
     let page = match opts.page.clone() {
         Some(p) if ids.contains(&p) => p,
         Some(p) => bail!("no page '{p}' in the layout; pages: {}", ids.join(", ")),
-        None => ids.first().cloned().ok_or_else(|| anyhow!("the layout has no pages"))?,
+        None => ids
+            .first()
+            .cloned()
+            .ok_or_else(|| anyhow!("the layout has no pages"))?,
     };
     let browser_path = find_browser()?;
 
@@ -128,7 +151,13 @@ pub async fn screenshot(cfg: Config, opts: Options) -> Result<Shot> {
     // A private server on a free port, for as long as this command runs.
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = listener.local_addr()?.port();
-    let server = tokio::spawn(crate::serve_on(Config { book: book.clone(), ..cfg }, listener));
+    let server = tokio::spawn(crate::serve_on(
+        Config {
+            book: book.clone(),
+            ..cfg
+        },
+        listener,
+    ));
 
     let profile = work.join("browser");
     let result = capture(&browser_path, &profile, port, &page, &opts).await;
@@ -159,7 +188,14 @@ pub async fn screenshot(cfg: Config, opts: Options) -> Result<Shot> {
     let screenshots = captured.files;
     let steps = captured.steps;
 
-    Ok(Shot { page, screenshots, page_errors, overflow, steps, browser: browser_path })
+    Ok(Shot {
+        page,
+        screenshots,
+        page_errors,
+        overflow,
+        steps,
+        browser: browser_path,
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -289,7 +325,10 @@ pub fn find_browser() -> Result<PathBuf> {
         if p.exists() {
             return Ok(p);
         }
-        bail!("NESTEGG_BROWSER is set to {}, which does not exist", p.display());
+        bail!(
+            "NESTEGG_BROWSER is set to {}, which does not exist",
+            p.display()
+        );
     }
     if let Ok(p) = chromiumoxide::detection::default_executable(Default::default()) {
         return Ok(p);
@@ -323,7 +362,9 @@ fn playwright_browser() -> Option<PathBuf> {
         "chrome-win/chrome.exe",
     ];
     for root in roots {
-        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        let Ok(rd) = std::fs::read_dir(&root) else {
+            continue;
+        };
         let mut dirs: Vec<PathBuf> = rd
             .flatten()
             .map(|e| e.path())

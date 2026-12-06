@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use axum::extract::{Path as UrlPath, Query, Request, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
@@ -28,20 +28,20 @@ use axum::{Json, Router};
 use nestegg_core::{Action, Book, Ctx, UndoTarget};
 use nestegg_plugins::Host;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot};
-use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt as _;
+use tokio_stream::wrappers::BroadcastStream;
 
+pub mod defaults;
 /// Check `layouts/main.json` in a config folder: Ok, or what is wrong.
 /// A missing layout is fine; the default is used.
 mod guide;
-pub mod defaults;
-pub mod screenshot;
 pub mod page_errors;
 pub mod plugins;
+pub mod screenshot;
 pub mod settings;
-pub use guide::{guide, write_agent_files, GuidePaths};
+pub use guide::{GuidePaths, guide, write_agent_files};
 pub use layout::install_default as install_default_layout;
 
 pub fn check_layout(config_dir: &Path) -> Result<(), String> {
@@ -106,7 +106,9 @@ impl AppState {
     async fn reload_plugins(&self) -> Result<(), String> {
         let dir = self.plugins_dir();
         let off = settings::disabled_plugins(&self.config_dir).map_err(|e| e.to_string())?;
-        self.host.run(move |h| h.reload(&dir, &off).map_err(|e| e.to_string())).await
+        self.host
+            .run(move |h| h.reload(&dir, &off).map_err(|e| e.to_string()))
+            .await
     }
 
     fn notify(&self, kind: &str) {
@@ -118,7 +120,16 @@ impl AppState {
         let (book, config_dir, port) = (self.book.clone(), self.config_dir.clone(), self.port);
         let text = self
             .host
-            .run(move |h| guide(h, &GuidePaths { book: &book, config_dir: &config_dir, port }))
+            .run(move |h| {
+                guide(
+                    h,
+                    &GuidePaths {
+                        book: &book,
+                        config_dir: &config_dir,
+                        port,
+                    },
+                )
+            })
             .await;
         if let Err(e) = write_agent_files(&self.config_dir, &text) {
             eprintln!("writing AGENTS.md failed: {e}");
@@ -193,7 +204,10 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
         .route("/kit/kit.css", get(|| async { css(assets::KIT_CSS) }))
         .route("/plugins/{id}/{*file}", get(plugin_file))
         .nest("/api", api)
-        .layer(middleware::from_fn_with_state(state.clone(), require_local_host))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_local_host,
+        ))
         .with_state(state);
 
     axum::serve(listener, app).await?;
@@ -220,7 +234,10 @@ fn start_host(
             let mut host = match host {
                 Ok(h) => {
                     for p in &h.problems {
-                        eprintln!("warning: plugin '{}' did not load: {}", p.plugin_id, p.message);
+                        eprintln!(
+                            "warning: plugin '{}' did not load: {}",
+                            p.plugin_id, p.message
+                        );
                     }
                     let _ = ready_tx.send(Ok(()));
                     h
@@ -262,7 +279,9 @@ fn watch_config(state: AppState) -> Result<notify::RecommendedWatcher> {
         if let Ok(ev) = res
             && !matches!(ev.kind, notify::EventKind::Access(_))
             && !ev.paths.iter().all(|p| {
-                p.file_name().is_some_and(|n| n == defaults::RECORD || guide::GENERATED.iter().any(|g| n == *g))
+                p.file_name().is_some_and(|n| {
+                    n == defaults::RECORD || guide::GENERATED.iter().any(|g| n == *g)
+                })
             })
         {
             let _ = tx.send(());
@@ -421,7 +440,10 @@ async fn plugin_file(
     // Plugin pages have an opaque ("null") origin. Allowing it lets their
     // scripts load in CORS mode, so error reports carry real messages
     // instead of "Script error.".
-    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("null"));
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("null"),
+    );
     if let Ok(v) = HeaderValue::from_str(&csp) {
         h.insert(header::CONTENT_SECURITY_POLICY, v);
     }
@@ -448,20 +470,24 @@ async fn api_state(State(s): State<AppState>) -> ApiResult {
     let (views, problems, book, off) = s
         .host
         .run(|h| {
-            let views: Vec<Value> = h
-                .plugins()
-                .filter_map(|m| {
-                    m.manifest.ui.as_ref().map(|ui| {
-                        json!({ "id": m.manifest.id, "name": m.manifest.name, "ui": ui })
+            let views: Vec<Value> =
+                h.plugins()
+                    .filter_map(|m| {
+                        m.manifest.ui.as_ref().map(
+                            |ui| json!({ "id": m.manifest.id, "name": m.manifest.name, "ui": ui }),
+                        )
                     })
-                })
-                .collect();
+                    .collect();
             let book = h.book();
             let book = json!({
                 "currency": book.currency().ok(),
                 "needs_currency": book.needs_currency().unwrap_or(false),
             });
-            let off: Vec<Value> = h.turned_off.iter().map(|m| json!({ "id": m.id, "name": m.name })).collect();
+            let off: Vec<Value> = h
+                .turned_off
+                .iter()
+                .map(|m| json!({ "id": m.id, "name": m.name }))
+                .collect();
             (views, json!(h.problems), book, off)
         })
         .await;
@@ -518,7 +544,12 @@ async fn api_book_currency(State(s): State<AppState>, Json(b): Json<CurrencyBody
         .host
         .run(move |h| {
             h.book()
-                .apply(&Ctx::user(), Action::BookSetCurrency { currency: b.currency })
+                .apply(
+                    &Ctx::user(),
+                    Action::BookSetCurrency {
+                        currency: b.currency,
+                    },
+                )
                 .map(|a| a.result)
         })
         .await

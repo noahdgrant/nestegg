@@ -67,7 +67,11 @@ fn default_version() -> String {
 }
 
 pub const KINDS: &[&str] = &["parser", "classifier", "job", "command", "view"];
-pub const EVENTS: &[&str] = &["transaction.imported", "transaction.changed", "import.completed"];
+pub const EVENTS: &[&str] = &[
+    "transaction.imported",
+    "transaction.changed",
+    "import.completed",
+];
 
 impl Manifest {
     pub fn view_name(&self, name: &str) -> String {
@@ -83,7 +87,10 @@ impl Manifest {
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
         if !id_ok {
-            out.push(format!("id '{}' must be lowercase letters, digits and -", self.id));
+            out.push(format!(
+                "id '{}' must be lowercase letters, digits and -",
+                self.id
+            ));
         }
         if self.kinds.iter().any(|k| k == "view") && self.ui.is_none() {
             out.push("kind 'view' needs a \"ui\" page".into());
@@ -98,27 +105,37 @@ impl Manifest {
         }
         for name in self.views.keys() {
             if !is_ident(name) {
-                out.push(format!("view name '{name}' must be lowercase letters, digits and _"));
+                out.push(format!(
+                    "view name '{name}' must be lowercase letters, digits and _"
+                ));
             }
         }
         for (iface, view) in &self.provides {
             if !is_ident(iface) {
-                out.push(format!("interface '{iface}' must be lowercase letters, digits and _"));
+                out.push(format!(
+                    "interface '{iface}' must be lowercase letters, digits and _"
+                ));
             }
             if !self.views.contains_key(view) {
-                out.push(format!("provides '{iface}' with view '{view}', which is not in views"));
+                out.push(format!(
+                    "provides '{iface}' with view '{view}', which is not in views"
+                ));
             }
         }
         for (iface, cols) in &self.uses {
             if !is_ident(iface) {
-                out.push(format!("interface '{iface}' must be lowercase letters, digits and _"));
+                out.push(format!(
+                    "interface '{iface}' must be lowercase letters, digits and _"
+                ));
             }
             if cols.is_empty() {
                 out.push(format!("uses '{iface}' must list the columns it needs"));
             }
             for c in cols {
                 if !is_ident(c) {
-                    out.push(format!("column '{c}' in uses '{iface}' must be lowercase letters, digits and _"));
+                    out.push(format!(
+                        "column '{c}' in uses '{iface}' must be lowercase letters, digits and _"
+                    ));
                 }
             }
         }
@@ -129,7 +146,10 @@ impl Manifest {
         }
         for e in &self.events {
             if !EVENTS.contains(&e.as_str()) {
-                out.push(format!("unknown event '{e}' (known: {})", EVENTS.join(", ")));
+                out.push(format!(
+                    "unknown event '{e}' (known: {})",
+                    EVENTS.join(", ")
+                ));
             }
         }
         for a in &self.permissions.actions {

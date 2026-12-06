@@ -5,60 +5,129 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
     (
         "generic-csv",
         &[
-            ("manifest.json", include_str!("../../../plugins/generic-csv/manifest.json")),
-            ("main.js", include_str!("../../../plugins/generic-csv/main.js")),
+            (
+                "manifest.json",
+                include_str!("../../../plugins/generic-csv/manifest.json"),
+            ),
+            (
+                "main.js",
+                include_str!("../../../plugins/generic-csv/main.js"),
+            ),
         ],
     ),
     (
         "history-classifier",
         &[
-            ("manifest.json", include_str!("../../../plugins/history-classifier/manifest.json")),
-            ("main.js", include_str!("../../../plugins/history-classifier/main.js")),
+            (
+                "manifest.json",
+                include_str!("../../../plugins/history-classifier/manifest.json"),
+            ),
+            (
+                "main.js",
+                include_str!("../../../plugins/history-classifier/main.js"),
+            ),
         ],
     ),
     (
         "import-review",
         &[
-            ("manifest.json", include_str!("../../../plugins/import-review/manifest.json")),
-            ("main.js", include_str!("../../../plugins/import-review/main.js")),
-            ("view.html", include_str!("../../../plugins/import-review/view.html")),
-            ("view.js", include_str!("../../../plugins/import-review/view.js")),
+            (
+                "manifest.json",
+                include_str!("../../../plugins/import-review/manifest.json"),
+            ),
+            (
+                "main.js",
+                include_str!("../../../plugins/import-review/main.js"),
+            ),
+            (
+                "view.html",
+                include_str!("../../../plugins/import-review/view.html"),
+            ),
+            (
+                "view.js",
+                include_str!("../../../plugins/import-review/view.js"),
+            ),
         ],
     ),
     (
         "accounts-sidebar",
         &[
-            ("manifest.json", include_str!("../../../plugins/accounts-sidebar/manifest.json")),
-            ("index.html", include_str!("../../../plugins/accounts-sidebar/index.html")),
-            ("sidebar.js", include_str!("../../../plugins/accounts-sidebar/sidebar.js")),
+            (
+                "manifest.json",
+                include_str!("../../../plugins/accounts-sidebar/manifest.json"),
+            ),
+            (
+                "index.html",
+                include_str!("../../../plugins/accounts-sidebar/index.html"),
+            ),
+            (
+                "sidebar.js",
+                include_str!("../../../plugins/accounts-sidebar/sidebar.js"),
+            ),
         ],
     ),
     (
         "register",
         &[
-            ("manifest.json", include_str!("../../../plugins/register/manifest.json")),
-            ("index.html", include_str!("../../../plugins/register/index.html")),
-            ("register.js", include_str!("../../../plugins/register/register.js")),
+            (
+                "manifest.json",
+                include_str!("../../../plugins/register/manifest.json"),
+            ),
+            (
+                "index.html",
+                include_str!("../../../plugins/register/index.html"),
+            ),
+            (
+                "register.js",
+                include_str!("../../../plugins/register/register.js"),
+            ),
         ],
     ),
     (
         "budget",
         &[
-            ("manifest.json", include_str!("../../../plugins/budget/manifest.json")),
+            (
+                "manifest.json",
+                include_str!("../../../plugins/budget/manifest.json"),
+            ),
             ("main.js", include_str!("../../../plugins/budget/main.js")),
-            ("amounts.sql", include_str!("../../../plugins/budget/amounts.sql")),
-            ("index.html", include_str!("../../../plugins/budget/index.html")),
-            ("budget.css", include_str!("../../../plugins/budget/budget.css")),
-            ("budget.js", include_str!("../../../plugins/budget/budget.js")),
+            (
+                "amounts.sql",
+                include_str!("../../../plugins/budget/amounts.sql"),
+            ),
+            (
+                "index.html",
+                include_str!("../../../plugins/budget/index.html"),
+            ),
+            (
+                "budget.css",
+                include_str!("../../../plugins/budget/budget.css"),
+            ),
+            (
+                "budget.js",
+                include_str!("../../../plugins/budget/budget.js"),
+            ),
         ],
     ),
     (
         "spending-chart",
         &[
-            ("manifest.json", include_str!("../../../plugins/spending-chart/manifest.json")),
-            ("index.html", include_str!("../../../plugins/spending-chart/index.html")),
-            ("chart.css", include_str!("../../../plugins/spending-chart/chart.css")),
-            ("chart.js", include_str!("../../../plugins/spending-chart/chart.js")),
+            (
+                "manifest.json",
+                include_str!("../../../plugins/spending-chart/manifest.json"),
+            ),
+            (
+                "index.html",
+                include_str!("../../../plugins/spending-chart/index.html"),
+            ),
+            (
+                "chart.css",
+                include_str!("../../../plugins/spending-chart/chart.css"),
+            ),
+            (
+                "chart.js",
+                include_str!("../../../plugins/spending-chart/chart.js"),
+            ),
         ],
     ),
 ];

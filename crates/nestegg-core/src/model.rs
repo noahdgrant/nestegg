@@ -57,7 +57,9 @@ pub fn check_currency(code: &str) -> Result<String> {
     if c.len() == 3 && c.chars().all(|ch| ch.is_ascii_uppercase()) {
         Ok(c)
     } else {
-        Err(Error::invalid(format!("currency must be a 3-letter code such as CAD or USD, got '{code}'")))
+        Err(Error::invalid(format!(
+            "currency must be a 3-letter code such as CAD or USD, got '{code}'"
+        )))
     }
 }
 

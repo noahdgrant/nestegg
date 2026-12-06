@@ -1,5 +1,5 @@
 use nestegg_core::{Action, Book, Ctx, Error, UndoTarget};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn act(book: &mut Book, v: Value) -> Value {
     act_as(book, &Ctx::user(), v)
@@ -16,14 +16,19 @@ fn try_act(book: &mut Book, v: Value) -> Result<Value, Error> {
 }
 
 fn account(book: &mut Book, name: &str, kind: &str) -> i64 {
-    act(book, json!({"action": "account.create", "name": name, "kind": kind}))["id"]
+    act(
+        book,
+        json!({"action": "account.create", "name": name, "kind": kind}),
+    )["id"]
         .as_i64()
         .unwrap()
 }
 
 fn balance(book: &Book, id: i64) -> i64 {
     let r = book
-        .query(&format!("SELECT balance_cents FROM v_balances WHERE account_id = {id}"))
+        .query(&format!(
+            "SELECT balance_cents FROM v_balances WHERE account_id = {id}"
+        ))
         .unwrap();
     r.rows[0]["balance_cents"].as_i64().unwrap()
 }
@@ -156,7 +161,8 @@ fn undo_reverses_create_update_and_delete() {
         .into_iter()
         .find(|c| c.action == "transaction.create")
         .unwrap();
-    b.undo(&Ctx::user(), UndoTarget::Change(create_change.id)).unwrap();
+    b.undo(&Ctx::user(), UndoTarget::Change(create_change.id))
+        .unwrap();
     assert!(b.transaction(id).is_err());
     assert_eq!(balance(&b, chq), 0);
 }
@@ -214,7 +220,10 @@ fn dry_run_leaves_no_trace() {
 #[test]
 fn query_rejects_writes() {
     let b = Book::open_in_memory().unwrap();
-    assert!(matches!(b.query("DELETE FROM accounts"), Err(Error::NotReadOnly)));
+    assert!(matches!(
+        b.query("DELETE FROM accounts"),
+        Err(Error::NotReadOnly)
+    ));
     assert!(b.query("SELECT 1; DELETE FROM accounts").is_err());
     assert!(b.query("SELECT * FROM v_accounts").is_ok());
 }
@@ -247,7 +256,13 @@ fn book_persists_to_file() {
         account(&mut b, "Chequing", "asset");
     }
     let b = Book::open(&path).unwrap();
-    assert_eq!(count(&b, "SELECT COUNT(*) AS n FROM accounts WHERE name = 'Chequing'"), 1);
+    assert_eq!(
+        count(
+            &b,
+            "SELECT COUNT(*) AS n FROM accounts WHERE name = 'Chequing'"
+        ),
+        1
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -261,11 +276,19 @@ fn other_connections_see_changes_but_not_identical_view_publishes() {
     let v0 = watcher.data_version().unwrap();
 
     writer.publish_view("demo_view", "SELECT 1 AS one").unwrap();
-    assert_eq!(watcher.data_version().unwrap(), v0, "identical publish was written");
+    assert_eq!(
+        watcher.data_version().unwrap(),
+        v0,
+        "identical publish was written"
+    );
 
     writer
-        .apply(&Ctx::user(), serde_json::from_value(serde_json::json!(
-            {"action": "account.create", "name": "Chequing", "kind": "asset"})).unwrap())
+        .apply(
+            &Ctx::user(),
+            serde_json::from_value(serde_json::json!(
+            {"action": "account.create", "name": "Chequing", "kind": "asset"}))
+            .unwrap(),
+        )
         .unwrap();
     assert_ne!(watcher.data_version().unwrap(), v0);
     drop((watcher, writer));
@@ -275,21 +298,50 @@ fn other_connections_see_changes_but_not_identical_view_publishes() {
 #[test]
 fn account_paths_tell_same_named_accounts_apart() {
     let mut book = Book::open_in_memory().unwrap();
-    let income = act(&mut book, json!({"action": "account.create", "name": "Income", "kind": "income"}))["id"].as_i64().unwrap();
+    let income = act(
+        &mut book,
+        json!({"action": "account.create", "name": "Income", "kind": "income"}),
+    )["id"]
+        .as_i64()
+        .unwrap();
     let interest = act(&mut book, json!({"action": "account.create", "name": "Interest", "kind": "income", "parent_id": income}))["id"].as_i64().unwrap();
-    act(&mut book, json!({"action": "account.create", "name": "Chequing", "kind": "income", "parent_id": interest}));
+    act(
+        &mut book,
+        json!({"action": "account.create", "name": "Chequing", "kind": "income", "parent_id": interest}),
+    );
     account(&mut book, "Chequing", "asset");
-    let rows = book.query("SELECT path FROM v_accounts ORDER BY path").unwrap().rows;
+    let rows = book
+        .query("SELECT path FROM v_accounts ORDER BY path")
+        .unwrap()
+        .rows;
     let paths: Vec<&str> = rows.iter().map(|r| r["path"].as_str().unwrap()).collect();
-    assert_eq!(paths, ["Chequing", "Income", "Income:Interest", "Income:Interest:Chequing", "Uncategorized"]);
+    assert_eq!(
+        paths,
+        [
+            "Chequing",
+            "Income",
+            "Income:Interest",
+            "Income:Interest:Chequing",
+            "Uncategorized"
+        ]
+    );
 }
 
 #[test]
 fn all_or_nothing_rolls_back_on_error_or_dry_run() {
     let mut book = Book::open_in_memory().unwrap();
-    let n = |book: &Book| book.query("SELECT COUNT(*) AS n FROM v_accounts").unwrap().rows[0]["n"].as_i64().unwrap();
+    let n = |book: &Book| {
+        book.query("SELECT COUNT(*) AS n FROM v_accounts")
+            .unwrap()
+            .rows[0]["n"]
+            .as_i64()
+            .unwrap()
+    };
     let create = |book: &mut Book, name: &str| -> Result<Value, Error> {
-        let a: Action = serde_json::from_value(json!({"action": "account.create", "name": name, "kind": "asset"})).unwrap();
+        let a: Action = serde_json::from_value(
+            json!({"action": "account.create", "name": name, "kind": "asset"}),
+        )
+        .unwrap();
         Ok(book.apply(&Ctx::user(), a)?.result)
     };
     let r: Result<(), Error> = book.all_or_nothing(true, |b| {
@@ -315,7 +367,8 @@ fn a_book_from_before_plugins_were_renamed_keeps_its_plugin_data_and_undo() {
         let ctx = Ctx::new("plugin:budget");
         for (key, n) in [("a", 1), ("b", 2)] {
             let action: Action = serde_json::from_value(json!({"action": "plugin.data.put",
-                "plugin_id": "budget", "collection": "c", "key": key, "value": n})).unwrap();
+                "plugin_id": "budget", "collection": "c", "key": key, "value": n}))
+            .unwrap();
             b.apply(&ctx, action).unwrap();
         }
     }
@@ -333,14 +386,20 @@ fn a_book_from_before_plugins_were_renamed_keeps_its_plugin_data_and_undo() {
     drop(conn);
 
     let mut b = Book::open(&path).unwrap();
-    assert_eq!(b.plugin_data_get("budget", "c", "b").unwrap(), Some(json!(2)));
+    assert_eq!(
+        b.plugin_data_get("budget", "c", "b").unwrap(),
+        Some(json!(2))
+    );
     let log = b.changes(10).unwrap();
     assert_eq!(log[0].actor, "plugin:budget");
     assert_eq!(log[0].action, "plugin.data.put");
     assert_eq!(log[0].args["plugin_id"], "budget");
     b.undo(&Ctx::user(), UndoTarget::Last).unwrap();
     assert_eq!(b.plugin_data_get("budget", "c", "b").unwrap(), None);
-    assert_eq!(b.plugin_data_get("budget", "c", "a").unwrap(), Some(json!(1)));
+    assert_eq!(
+        b.plugin_data_get("budget", "c", "a").unwrap(),
+        Some(json!(1))
+    );
     drop(b);
     let _ = std::fs::remove_file(&path);
 }

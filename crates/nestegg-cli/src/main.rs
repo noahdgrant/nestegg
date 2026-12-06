@@ -1,11 +1,11 @@
 use std::io::Read;
 use std::path::PathBuf;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use nestegg_core::{Action, Book, Ctx, UndoTarget};
 use nestegg_plugins::Host;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Nestegg: household finances from a small core you customize with plugins.
 ///
@@ -203,7 +203,10 @@ const SKILL: &str = include_str!("../../../skills/nestegg/SKILL.md");
 /// Default skills folders: Claude's, and the shared one Codex reads.
 fn default_skill_dirs() -> Result<Vec<PathBuf>> {
     let home = home()?;
-    Ok(vec![home.join(".claude/skills"), home.join(".agents/skills")])
+    Ok(vec![
+        home.join(".claude/skills"),
+        home.join(".agents/skills"),
+    ])
 }
 
 fn skill_installed() -> bool {
@@ -265,7 +268,10 @@ impl Cli {
         let off = nestegg_server::settings::disabled_plugins(&self.config_dir()?)?;
         let host = Host::load(self.open_book()?, &plugins, &off)?;
         for p in &host.problems {
-            eprintln!("warning: plugin '{}' did not load: {}", p.plugin_id, p.message);
+            eprintln!(
+                "warning: plugin '{}' did not load: {}",
+                p.plugin_id, p.message
+            );
         }
         Ok(host)
     }
@@ -335,7 +341,10 @@ fn main() -> Result<()> {
             dry_run,
         } => {
             let args = json_object(args, "ARGS")?;
-            print(&cli.open_host()?.command(cli.ctx(*dry_run), plugin_id, command, args)?)
+            print(
+                &cli.open_host()?
+                    .command(cli.ctx(*dry_run), plugin_id, command, args)?,
+            )
         }
         Command::Plugins { action } => {
             let config = cli.config_dir()?;
@@ -383,12 +392,23 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Screenshot { page, theme, width, height, wait, out, state, click, steps } => {
-            use nestegg_server::screenshot::{parse_steps, screenshot, Options, Theme};
+        Command::Screenshot {
+            page,
+            theme,
+            width,
+            height,
+            wait,
+            out,
+            state,
+            click,
+            steps,
+        } => {
+            use nestegg_server::screenshot::{Options, Theme, parse_steps, screenshot};
             let steps = match steps {
                 Some(raw) => {
                     let text = match raw.strip_prefix('@') {
-                        Some(path) => std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?,
+                        Some(path) => std::fs::read_to_string(path)
+                            .with_context(|| format!("reading {path}"))?,
                         None => raw.clone(),
                     };
                     let v: Value = serde_json::from_str(&text).context("--steps must be JSON")?;
@@ -425,14 +445,17 @@ fn main() -> Result<()> {
                 width: *width,
                 height: *height,
                 wait: std::time::Duration::from_millis(*wait),
-                out_dir: out.clone().unwrap_or_else(|| std::env::temp_dir().join("nestegg-screenshots")),
+                out_dir: out
+                    .clone()
+                    .unwrap_or_else(|| std::env::temp_dir().join("nestegg-screenshots")),
                 steps,
             };
             let shot = tokio::runtime::Runtime::new()?.block_on(screenshot(cfg, opts))?;
             print(&shot)
         }
         Command::ImportGnucash { file, dry_run } => {
-            let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+            let bytes =
+                std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
             let gnucash = nestegg_gnucash::read_file(&bytes)?;
             let mut ctx = cli.ctx(false);
             if ctx.group_id.is_none() {
@@ -443,7 +466,9 @@ fn main() -> Result<()> {
                 ctx.group_id = Some(format!("gnucash-import-{secs}"));
             }
             let mut book = cli.open_book()?;
-            print(&nestegg_gnucash::import(&mut book, &gnucash, &ctx, *dry_run)?)
+            print(&nestegg_gnucash::import(
+                &mut book, &gnucash, &ctx, *dry_run,
+            )?)
         }
         Command::Update { force } => {
             let report = nestegg_server::defaults::update(
@@ -462,25 +487,39 @@ fn main() -> Result<()> {
                 .unwrap_or(7420);
             let text = nestegg_server::guide(
                 &host,
-                &nestegg_server::GuidePaths { book: &book, config_dir: &config_dir, port },
+                &nestegg_server::GuidePaths {
+                    book: &book,
+                    config_dir: &config_dir,
+                    port,
+                },
             );
             nestegg_server::write_agent_files(&config_dir, &text)
                 .with_context(|| format!("writing AGENTS.md in {}", config_dir.display()))?;
             print!("{text}");
             Ok(())
         }
-        Command::Skill { command: SkillCommand::Show } => {
+        Command::Skill {
+            command: SkillCommand::Show,
+        } => {
             print!("{SKILL}");
             Ok(())
         }
-        Command::Skill { command: SkillCommand::Install { dirs } } => {
-            let dirs = if dirs.is_empty() { default_skill_dirs()? } else { dirs.clone() };
+        Command::Skill {
+            command: SkillCommand::Install { dirs },
+        } => {
+            let dirs = if dirs.is_empty() {
+                default_skill_dirs()?
+            } else {
+                dirs.clone()
+            };
             let mut installed = Vec::new();
             for dir in dirs {
                 let dir = dir.join("nestegg");
-                std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+                std::fs::create_dir_all(&dir)
+                    .with_context(|| format!("creating {}", dir.display()))?;
                 let file = dir.join("SKILL.md");
-                std::fs::write(&file, SKILL).with_context(|| format!("writing {}", file.display()))?;
+                std::fs::write(&file, SKILL)
+                    .with_context(|| format!("writing {}", file.display()))?;
                 installed.push(file);
             }
             print(&json!({ "installed": installed }))

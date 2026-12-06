@@ -38,7 +38,10 @@ fn paths_section(p: &GuidePaths) -> String {
 fn actions_section() -> String {
     let mut s = String::new();
     for (name, about, example) in Action::EXAMPLES {
-        let _ = writeln!(s, "- `{name}`: {about}\n  `nestegg action {name} '{example}'`");
+        let _ = writeln!(
+            s,
+            "- `{name}`: {about}\n  `nestegg action {name} '{example}'`"
+        );
     }
     s.trim_end().to_string()
 }
@@ -70,13 +73,22 @@ fn plugins_section(host: &Host, config_dir: &Path) -> String {
         }
         let folder = m.dir.strip_prefix(config_dir).unwrap_or(&m.dir);
         let _ = writeln!(s, "- Folder: `{}/`", folder.display());
-        let list = |v: &[String]| v.iter().map(|x| format!("`{x}`")).collect::<Vec<_>>().join(", ");
+        let list = |v: &[String]| {
+            v.iter()
+                .map(|x| format!("`{x}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         if let Some(ui) = &mf.ui {
             let _ = writeln!(s, "- Page: `{ui}`");
         }
         let commands = host.commands(&mf.id);
         if !commands.is_empty() {
-            let _ = writeln!(s, "- Commands, run with `nestegg run {} <command> '<json>'`:", mf.id);
+            let _ = writeln!(
+                s,
+                "- Commands, run with `nestegg run {} <command> '<json>'`:",
+                mf.id
+            );
             for c in &commands {
                 match mf.commands.get(c) {
                     Some(about) => {
@@ -122,7 +134,10 @@ Edits here are replaced; run `nestegg guide` for the current text. -->\n\n";
 /// so agents started there find the guide. Files are only written when their
 /// contents change.
 pub fn write_agent_files(config_dir: &Path, guide: &str) -> std::io::Result<()> {
-    write_if_changed(&config_dir.join("AGENTS.md"), &format!("{AGENTS_HEADER}{guide}"))?;
+    write_if_changed(
+        &config_dir.join("AGENTS.md"),
+        &format!("{AGENTS_HEADER}{guide}"),
+    )?;
     let claude = config_dir.join("CLAUDE.md");
     if !claude.exists() {
         std::fs::write(claude, "@AGENTS.md\n")?;

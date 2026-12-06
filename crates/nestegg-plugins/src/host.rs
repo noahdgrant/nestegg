@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use nestegg_core::{Action, Applied, Book, Ctx, Event, ImportRow};
 use rquickjs::{Context, Function, Runtime};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::manifest::Manifest;
 use crate::{Error, Result};
@@ -43,7 +43,9 @@ impl Shared {
         if !applied.dry_run {
             self.writes.set(self.writes.get() + 1);
         }
-        self.queue.borrow_mut().extend(applied.events.iter().cloned());
+        self.queue
+            .borrow_mut()
+            .extend(applied.events.iter().cloned());
         Ok(applied)
     }
 }
@@ -140,7 +142,8 @@ impl Host {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             if off.contains(&fallback_id) {
-                host.turned_off.push(read_manifest_loosely(&dir, &fallback_id));
+                host.turned_off
+                    .push(read_manifest_loosely(&dir, &fallback_id));
                 continue;
             }
             match host.load_one(&dir) {
@@ -171,7 +174,9 @@ impl Host {
         // Drop interface views nothing provides or uses any more; the rest
         // are rebuilt below.
         for v in book.published_views()? {
-            if v.strip_prefix("i_").is_some_and(|iface| !names.iter().any(|n| n == iface)) {
+            if v.strip_prefix("i_")
+                .is_some_and(|iface| !names.iter().any(|n| n == iface))
+            {
                 book.drop_view(&v)?;
             }
         }
@@ -234,20 +239,23 @@ impl Host {
     }
 
     fn load_one(&mut self, dir: &Path) -> Result<LoadedPlugin> {
-        let manifest: Manifest = serde_json::from_str(
-            &std::fs::read_to_string(dir.join("manifest.json"))?,
-        )
-        .map_err(|e| Error::Plugin(format!("manifest.json: {e}")))?;
+        let manifest: Manifest =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json"))?)
+                .map_err(|e| Error::Plugin(format!("manifest.json: {e}")))?;
         let problems = manifest.problems();
         if !problems.is_empty() {
             return Err(Error::Plugin(problems.join("; ")));
         }
         if self.plugins.iter().any(|m| m.manifest.id == manifest.id) {
-            return Err(Error::Plugin(format!("duplicate plugin id '{}'", manifest.id)));
+            return Err(Error::Plugin(format!(
+                "duplicate plugin id '{}'",
+                manifest.id
+            )));
         }
-        let entry = manifest.entry.clone().or_else(|| {
-            dir.join("main.js").is_file().then(|| "main.js".to_string())
-        });
+        let entry = manifest
+            .entry
+            .clone()
+            .or_else(|| dir.join("main.js").is_file().then(|| "main.js".to_string()));
         if let Some(ui) = &manifest.ui
             && !dir.join(ui).is_file()
         {
@@ -267,16 +275,19 @@ impl Host {
 
         for (name, select) in &manifest.views {
             // "file.sql" (a name ending in .sql) reads the SELECT from the plugin folder.
-            let select = if select.trim_end().ends_with(".sql") && !select.contains(char::is_whitespace) {
-                let file = dir.join(select.trim());
-                if !file.starts_with(dir) || select.contains("..") {
-                    return Err(Error::Plugin(format!("view '{name}': {select} must be inside the plugin folder")));
-                }
-                std::fs::read_to_string(&file)
-                    .map_err(|e| Error::Plugin(format!("view '{name}': {select}: {e}")))?
-            } else {
-                select.clone()
-            };
+            let select =
+                if select.trim_end().ends_with(".sql") && !select.contains(char::is_whitespace) {
+                    let file = dir.join(select.trim());
+                    if !file.starts_with(dir) || select.contains("..") {
+                        return Err(Error::Plugin(format!(
+                            "view '{name}': {select} must be inside the plugin folder"
+                        )));
+                    }
+                    std::fs::read_to_string(&file)
+                        .map_err(|e| Error::Plugin(format!("view '{name}': {select}: {e}")))?
+                } else {
+                    select.clone()
+                };
             let select = &select;
             self.shared
                 .book
@@ -293,7 +304,6 @@ impl Host {
     }
 
     fn start_js(&self, manifest: &Manifest, entry: &str, source: &str) -> Result<Js> {
-
         let runtime = Runtime::new()?;
         runtime.set_memory_limit(MEMORY_LIMIT);
         runtime.set_max_stack_size(STACK_LIMIT);
@@ -314,7 +324,12 @@ impl Host {
                 g.set(
                     "__ne_query",
                     Function::new(ctx.clone(), move |sql: String| {
-                        reply(s.book.borrow_mut().query_views_only(&sql).map(|r| json!(r.rows)))
+                        reply(
+                            s.book
+                                .borrow_mut()
+                                .query_views_only(&sql)
+                                .map(|r| json!(r.rows)),
+                        )
                     })?,
                 )?;
             }
@@ -334,7 +349,12 @@ impl Host {
                 g.set(
                     "__ne_db_get",
                     Function::new(ctx.clone(), move |c: String, k: String| {
-                        reply(s.book.borrow().plugin_data_get(&id, &c, &k).map(|v| json!(v)))
+                        reply(
+                            s.book
+                                .borrow()
+                                .plugin_data_get(&id, &c, &k)
+                                .map(|v| json!(v)),
+                        )
                     })?,
                 )?;
             }
@@ -345,10 +365,11 @@ impl Host {
                     "__ne_db_list",
                     Function::new(ctx.clone(), move |c: String| {
                         reply(s.book.borrow().plugin_data_list(&id, &c).map(|rows| {
-                            json!(rows
-                                .into_iter()
-                                .map(|(key, value)| json!({ "key": key, "value": value }))
-                                .collect::<Vec<_>>())
+                            json!(
+                                rows.into_iter()
+                                    .map(|(key, value)| json!({ "key": key, "value": value }))
+                                    .collect::<Vec<_>>()
+                            )
                         }))
                     })?,
                 )?;
@@ -359,20 +380,22 @@ impl Host {
                 g.set(
                     "__ne_db_put",
                     Function::new(ctx.clone(), move |c: String, k: String, v: String| {
-                        reply(serde_json::from_str::<Value>(&v).map_err(Into::into).and_then(
-                            |value| {
-                                s.apply(
-                                    &s.ctx_for(format!("plugin:{id}")),
-                                    Action::PluginDataPut {
-                                        plugin_id: id.clone(),
-                                        collection: c,
-                                        key: k,
-                                        value,
-                                    },
-                                )
-                                .map(|_| Value::Null)
-                            },
-                        ))
+                        reply(
+                            serde_json::from_str::<Value>(&v)
+                                .map_err(Into::into)
+                                .and_then(|value| {
+                                    s.apply(
+                                        &s.ctx_for(format!("plugin:{id}")),
+                                        Action::PluginDataPut {
+                                            plugin_id: id.clone(),
+                                            collection: c,
+                                            key: k,
+                                            value,
+                                        },
+                                    )
+                                    .map(|_| Value::Null)
+                                }),
+                        )
                     })?,
                 )?;
             }
@@ -433,7 +456,13 @@ impl Host {
     }
 
     /// Run a plugin command, e.g. the review queue's `approve`.
-    pub fn command(&mut self, ctx: Ctx, plugin_id: &str, command: &str, args: Value) -> Result<Outcome<Value>> {
+    pub fn command(
+        &mut self,
+        ctx: Ctx,
+        plugin_id: &str,
+        command: &str,
+        args: Value,
+    ) -> Result<Outcome<Value>> {
         self.request(ctx, |h, _| {
             let i = h.find(plugin_id)?;
             h.call(i, "command", json!({ "command": command, "args": args }))
@@ -442,7 +471,11 @@ impl Host {
 
     /// Run one request: give it a group, deliver the events it causes, and for
     /// a dry run, roll back everything at the end, plugins' reactions included.
-    fn request<T>(&mut self, ctx: Ctx, f: impl FnOnce(&mut Self, &Ctx) -> Result<T>) -> Result<Outcome<T>> {
+    fn request<T>(
+        &mut self,
+        ctx: Ctx,
+        f: impl FnOnce(&mut Self, &Ctx) -> Result<T>,
+    ) -> Result<Outcome<T>> {
         let mut ctx = with_group(ctx);
         let preview = std::mem::take(&mut ctx.dry_run);
         if preview {
@@ -511,7 +544,13 @@ impl Host {
     /// Fail unless `plugin_id` is loaded and lists `action` in its permissions.
     pub fn require(&self, plugin_id: &str, action: &str) -> Result<()> {
         let i = self.find(plugin_id)?;
-        if self.plugins[i].manifest.permissions.actions.iter().any(|a| a == action) {
+        if self.plugins[i]
+            .manifest
+            .permissions
+            .actions
+            .iter()
+            .any(|a| a == action)
+        {
             Ok(())
         } else {
             Err(Error::Plugin(format!(
@@ -633,7 +672,13 @@ fn new_group() -> String {
     format!("g{nanos:x}")
 }
 
-fn plugin_action(shared: &Shared, plugin_id: &str, allowed: &[String], name: &str, args: &str) -> nestegg_core::Result<Value> {
+fn plugin_action(
+    shared: &Shared,
+    plugin_id: &str,
+    allowed: &[String],
+    name: &str,
+    args: &str,
+) -> nestegg_core::Result<Value> {
     if !allowed.iter().any(|a| a == name) {
         return Err(nestegg_core::Error::Invalid(format!(
             "plugin '{plugin_id}' has no permission for '{name}'; add it to permissions.actions in manifest.json"
@@ -641,11 +686,15 @@ fn plugin_action(shared: &Shared, plugin_id: &str, allowed: &[String], name: &st
     }
     let mut obj: Value = serde_json::from_str(args)?;
     let Some(map) = obj.as_object_mut() else {
-        return Err(nestegg_core::Error::Invalid("action arguments must be an object".into()));
+        return Err(nestegg_core::Error::Invalid(
+            "action arguments must be an object".into(),
+        ));
     };
     map.insert("action".into(), json!(name));
     let action: Action = serde_json::from_value(obj)?;
-    Ok(shared.apply(&shared.ctx_for(format!("plugin:{plugin_id}")), action)?.result)
+    Ok(shared
+        .apply(&shared.ctx_for(format!("plugin:{plugin_id}")), action)?
+        .result)
 }
 
 /// Host functions answer `{"ok": ...}` or `{"error": "..."}`; the prelude
@@ -686,7 +735,11 @@ pub fn check_page_scripts(m: &LoadedPlugin) -> Vec<String> {
         return Vec::new();
     };
     for file in files {
-        let name = file.strip_prefix(&m.dir).unwrap_or(&file).display().to_string();
+        let name = file
+            .strip_prefix(&m.dir)
+            .unwrap_or(&file)
+            .display()
+            .to_string();
         let Ok(source) = std::fs::read_to_string(&file) else {
             continue;
         };
@@ -707,7 +760,11 @@ pub fn check_page_scripts(m: &LoadedPlugin) -> Vec<String> {
             if exception_message(&ctx).starts_with("could not load module") {
                 return;
             }
-            problems.push(format!("{name}{}: {}", script_line(&message), message.lines().next().unwrap_or("syntax error")));
+            problems.push(format!(
+                "{name}{}: {}",
+                script_line(&message),
+                message.lines().next().unwrap_or("syntax error")
+            ));
         });
     }
     problems
@@ -726,7 +783,9 @@ fn script_line(message: &str) -> String {
 }
 
 fn collect_js(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in rd.flatten() {
         let p = e.path();
         if p.is_dir() {

@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use nestegg_core::{Action, Book, Ctx, UndoTarget};
-use nestegg_plugins::{install_defaults, Host};
-use serde_json::{json, Value};
+use nestegg_plugins::{Host, install_defaults};
+use serde_json::{Value, json};
 
 struct TempDir(PathBuf);
 impl TempDir {
@@ -47,17 +47,32 @@ Date,Description,Amount
 fn setup(name: &str) -> (TempDir, Host, i64, i64, i64, i64) {
     let dir = TempDir::new(name);
     install_defaults(&dir.0).unwrap();
-    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
+    let mut host =
+        Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
     assert!(host.problems.is_empty(), "{:?}", host.problems);
-    let chq = id(&act(&mut host, json!({"action": "account.create", "name": "Chequing", "kind": "asset"})));
-    let food = id(&act(&mut host, json!({"action": "account.create", "name": "Groceries", "kind": "expense"})));
-    let gas = id(&act(&mut host, json!({"action": "account.create", "name": "Gas", "kind": "expense"})));
-    let pay = id(&act(&mut host, json!({"action": "account.create", "name": "Salary", "kind": "income"})));
+    let chq = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Chequing", "kind": "asset"}),
+    ));
+    let food = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Groceries", "kind": "expense"}),
+    ));
+    let gas = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Gas", "kind": "expense"}),
+    ));
+    let pay = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Salary", "kind": "income"}),
+    ));
     (dir, host, chq, food, gas, pay)
 }
 
 fn review(host: &mut Host, cmd: &str, args: Value) -> Value {
-    let out = host.command(Ctx::user(), "import-review", cmd, args).unwrap();
+    let out = host
+        .command(Ctx::user(), "import-review", cmd, args)
+        .unwrap();
     assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
     out.result
 }
@@ -81,10 +96,26 @@ fn import_classify_review_approve() {
     // Categorize them by hand through the review queue.
     for item in list.as_array().unwrap() {
         let payee = item["payee"].as_str().unwrap();
-        let cat = if payee.contains("NO FRILLS") { food } else if payee.contains("SHELL") { gas } else { pay };
-        review(&mut host, "approve", json!({"transaction_id": item["transaction_id"], "category_id": cat}));
+        let cat = if payee.contains("NO FRILLS") {
+            food
+        } else if payee.contains("SHELL") {
+            gas
+        } else {
+            pay
+        };
+        review(
+            &mut host,
+            "approve",
+            json!({"transaction_id": item["transaction_id"], "category_id": cat}),
+        );
     }
-    assert_eq!(review(&mut host, "list", json!({})).as_array().unwrap().len(), 0);
+    assert_eq!(
+        review(&mut host, "list", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
 
     // Second import reuses the saved mapping; the payroll row is a duplicate.
     let out = host
@@ -125,14 +156,32 @@ fn import_classify_review_approve() {
 fn undo_reverses_an_import_and_everything_plugins_did_with_it() {
     let (_d, mut host, chq, _, _, _) = setup("undo");
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
-    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
-    assert_eq!(review(&mut host, "list", json!({})).as_array().unwrap().len(), 4);
+    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
+        .unwrap();
+    assert_eq!(
+        review(&mut host, "list", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
 
     let undone = host.book().undo(&Ctx::user(), UndoTarget::Last).unwrap();
     // The import, the saved mapping and 4 review-queue entries.
     assert_eq!(undone.len(), 6);
-    assert_eq!(review(&mut host, "list", json!({})).as_array().unwrap().len(), 0);
-    let n = host.book().query("SELECT COUNT(*) AS n FROM transactions").unwrap().rows[0]["n"].clone();
+    assert_eq!(
+        review(&mut host, "list", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let n = host
+        .book()
+        .query("SELECT COUNT(*) AS n FROM transactions")
+        .unwrap()
+        .rows[0]["n"]
+        .clone();
     assert_eq!(n, 0);
 }
 
@@ -170,9 +219,15 @@ fn sandbox_enforces_permissions_tables_and_time() {
         plugin.commands.env = () => typeof require + typeof fetch + typeof process;
         "#,
     );
-    write_plugin(&dir.0, "broken", json!({"id": "broken", "name": "Broken"}), "this is not js");
+    write_plugin(
+        &dir.0,
+        "broken",
+        json!({"id": "broken", "name": "Broken"}),
+        "this is not js",
+    );
 
-    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
+    let mut host =
+        Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
     assert_eq!(host.problems.len(), 1);
     assert_eq!(host.problems[0].plugin_id, "broken");
 
@@ -197,11 +252,16 @@ fn review_works_with_no_classifier_installed() {
     let dir = TempDir::new("noclassifier");
     install_defaults(&dir.0).unwrap();
     std::fs::remove_dir_all(dir.0.join("history-classifier")).unwrap();
-    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
+    let mut host =
+        Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
     assert!(host.problems.is_empty(), "{:?}", host.problems);
-    let chq = id(&act(&mut host, json!({"action": "account.create", "name": "Chequing", "kind": "asset"})));
+    let chq = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Chequing", "kind": "asset"}),
+    ));
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
-    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
+        .unwrap();
 
     let list = review(&mut host, "list", json!({}));
     assert_eq!(list.as_array().unwrap().len(), 4);
@@ -230,9 +290,13 @@ fn several_providers_combine_and_the_most_confident_wins() {
     drop(host);
     let mut host = Host::load(Book::open_in_memory().unwrap(), &d.0, &Default::default()).unwrap();
     assert!(host.problems.is_empty(), "{:?}", host.problems);
-    let chq = id(&act(&mut host, json!({"action": "account.create", "name": "Chequing", "kind": "asset"})));
+    let chq = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Chequing", "kind": "asset"}),
+    ));
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
-    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
+        .unwrap();
 
     let sources = host
         .book()
@@ -260,7 +324,12 @@ fn provider_missing_columns_is_reported_and_left_out() {
     assert_eq!(host.problems.len(), 1, "{:?}", host.problems);
     assert_eq!(host.problems[0].plugin_id, "thin");
     assert!(host.problems[0].message.contains("lacks columns"));
-    let n = host.book().query("SELECT COUNT(*) AS n FROM i_suggestions").unwrap().rows[0]["n"].clone();
+    let n = host
+        .book()
+        .query("SELECT COUNT(*) AS n FROM i_suggestions")
+        .unwrap()
+        .rows[0]["n"]
+        .clone();
     assert_eq!(n, 0);
 }
 
@@ -268,13 +337,22 @@ fn provider_missing_columns_is_reported_and_left_out() {
 fn outcome_reports_whether_anything_changed() {
     let (_d, mut host, chq, food, _, _) = setup("changed");
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
-    let out = host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+    let out = host
+        .import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
+        .unwrap();
     assert!(out.changed);
-    let list = host.command(Ctx::user(), "import-review", "list", json!({})).unwrap();
+    let list = host
+        .command(Ctx::user(), "import-review", "list", json!({}))
+        .unwrap();
     assert!(!list.changed, "a read-only command must not report changes");
     let id = list.result[0]["transaction_id"].clone();
     let ok = host
-        .command(Ctx::user(), "import-review", "approve", json!({"transaction_id": id, "category_id": food}))
+        .command(
+            Ctx::user(),
+            "import-review",
+            "approve",
+            json!({"transaction_id": id, "category_id": food}),
+        )
         .unwrap();
     assert!(ok.changed);
 }
@@ -283,7 +361,8 @@ fn outcome_reports_whether_anything_changed() {
 fn categorizing_one_refreshes_suggestions_for_similar_payees() {
     let (_d, mut host, chq, food, _, _) = setup("refresh");
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
-    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
+        .unwrap();
 
     let frills = |host: &mut Host| -> Vec<Value> {
         review(host, "list", json!({}))
@@ -298,7 +377,11 @@ fn categorizing_one_refreshes_suggestions_for_similar_payees() {
     assert_eq!(pending.len(), 2);
     assert!(pending.iter().all(|i| i["suggestion"].is_null()));
 
-    review(&mut host, "approve", json!({"transaction_id": pending[0]["transaction_id"], "category_id": food}));
+    review(
+        &mut host,
+        "approve",
+        json!({"transaction_id": pending[0]["transaction_id"], "category_id": food}),
+    );
     let pending = frills(&mut host);
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0]["suggestion"]["category_id"], food);
@@ -313,16 +396,37 @@ fn dry_run_includes_plugin_reactions_and_saves_nothing() {
     let (_d, mut host, chq, food, _, _) = setup("dry");
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
     let preview = host
-        .import_file(Ctx { dry_run: true, ..Ctx::user() }, chq, "generic-csv", "nov.csv", NOV, mapping.clone())
+        .import_file(
+            Ctx {
+                dry_run: true,
+                ..Ctx::user()
+            },
+            chq,
+            "generic-csv",
+            "nov.csv",
+            NOV,
+            mapping.clone(),
+        )
         .unwrap();
     assert!(preview.dry_run && !preview.changed);
-    assert_eq!(preview.result.result["created"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        preview.result.result["created"].as_array().unwrap().len(),
+        4
+    );
     let count = |host: &mut Host, sql: &str| host.book().query(sql).unwrap().rows[0]["n"].clone();
-    assert_eq!(count(&mut host, "SELECT COUNT(*) AS n FROM transactions"), 0);
+    assert_eq!(
+        count(&mut host, "SELECT COUNT(*) AS n FROM transactions"),
+        0
+    );
     assert_eq!(count(&mut host, "SELECT COUNT(*) AS n FROM plugin_data"), 0);
-    assert_eq!(count(&mut host, "SELECT COUNT(*) AS n FROM changes"), 4, "only the 4 account.create");
+    assert_eq!(
+        count(&mut host, "SELECT COUNT(*) AS n FROM changes"),
+        4,
+        "only the 4 account.create"
+    );
 
-    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
+        .unwrap();
     let list = review(&mut host, "list", json!({}));
     let items: Vec<Value> = list
         .as_array()
@@ -332,15 +436,36 @@ fn dry_run_includes_plugin_reactions_and_saves_nothing() {
         .map(|i| json!({"transaction_id": i["transaction_id"], "category_id": food}))
         .collect();
     let out = host
-        .command(Ctx { dry_run: true, ..Ctx::user() }, "import-review", "approve", json!({"items": items}))
+        .command(
+            Ctx {
+                dry_run: true,
+                ..Ctx::user()
+            },
+            "import-review",
+            "approve",
+            json!({"items": items}),
+        )
         .unwrap();
     assert!(out.dry_run);
     assert_eq!(out.result["approved"].as_array().unwrap().len(), 2);
-    assert_eq!(review(&mut host, "list", json!({})).as_array().unwrap().len(), 4, "dry run kept the queue");
+    assert_eq!(
+        review(&mut host, "list", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        4,
+        "dry run kept the queue"
+    );
 
     // The same bulk approve for real.
     review(&mut host, "approve", json!({"items": items}));
-    assert_eq!(review(&mut host, "list", json!({})).as_array().unwrap().len(), 2);
+    assert_eq!(
+        review(&mut host, "list", json!({}))
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[test]
@@ -354,8 +479,16 @@ fn page_scripts_are_syntax_checked() {
     );
     let m = dir.0.join("page");
     std::fs::write(m.join("index.html"), "<script src=\"a.js\"></script>").unwrap();
-    std::fs::write(m.join("good.js"), "const x = 1;\nfunction f() { return x; }\n").unwrap();
-    std::fs::write(m.join("module.js"), "import { a } from './good.js';\nexport const b = a;\n").unwrap();
+    std::fs::write(
+        m.join("good.js"),
+        "const x = 1;\nfunction f() { return x; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        m.join("module.js"),
+        "import { a } from './good.js';\nexport const b = a;\n",
+    )
+    .unwrap();
     std::fs::write(m.join("bad.js"), "const x = 1;\nconst = 2;\n").unwrap();
     let host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
     let problems = nestegg_plugins::check_page_scripts(host.get("page").unwrap());
@@ -367,7 +500,10 @@ fn page_scripts_are_syntax_checked() {
 fn budget_targets_follow_income_and_month_overrides() {
     let (_d, mut host, chq, food, gas, pay) = setup("budget");
     let txn = |host: &mut Host, date: &str, cents: i64, cat: i64| {
-        act(host, json!({"action": "transaction.create", "date": date, "payee": "x", "account_id": chq, "amount_cents": cents, "category_id": cat}));
+        act(
+            host,
+            json!({"action": "transaction.create", "date": date, "payee": "x", "account_id": chq, "amount_cents": cents, "category_id": cat}),
+        );
     };
     txn(&mut host, "2026-11-15", 420_000, pay);
     txn(&mut host, "2026-11-20", -8_000, food);
@@ -375,7 +511,17 @@ fn budget_targets_follow_income_and_month_overrides() {
     txn(&mut host, "2026-12-02", -12_345, food);
 
     let budget = |host: &mut Host, cmd: &str, args: Value| -> Result<Value, String> {
-        let out = host.command(Ctx { group_id: Some("b".into()), ..Ctx::new("agent") }, "budget", cmd, args).map_err(|e| e.to_string())?;
+        let out = host
+            .command(
+                Ctx {
+                    group_id: Some("b".into()),
+                    ..Ctx::new("agent")
+                },
+                "budget",
+                cmd,
+                args,
+            )
+            .map_err(|e| e.to_string())?;
         assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
         Ok(out.result)
     };
@@ -385,11 +531,23 @@ fn budget_targets_follow_income_and_month_overrides() {
             .query(&format!("SELECT amount_cents FROM budget_amounts WHERE month = '{month}' AND category_id = {cat}"))
             .unwrap()
             .rows;
-        rows.first().map(|r| r["amount_cents"].clone()).unwrap_or(Value::Null)
+        rows.first()
+            .map(|r| r["amount_cents"].clone())
+            .unwrap_or(Value::Null)
     };
 
-    budget(&mut host, "set_target", json!({"category_id": food, "kind": "percent", "value": 4})).unwrap();
-    budget(&mut host, "set_target", json!({"category_id": gas, "kind": "fixed", "value": 6000})).unwrap();
+    budget(
+        &mut host,
+        "set_target",
+        json!({"category_id": food, "kind": "percent", "value": 4}),
+    )
+    .unwrap();
+    budget(
+        &mut host,
+        "set_target",
+        json!({"category_id": gas, "kind": "fixed", "value": 6000}),
+    )
+    .unwrap();
     // The default base is last month's income: Dec is 4% of Nov's $4,200.
     assert_eq!(amount(&mut host, "2026-12", food), 16_800);
     assert_eq!(amount(&mut host, "2026-11", food), 0, "no income in Oct");
@@ -400,9 +558,24 @@ fn budget_targets_follow_income_and_month_overrides() {
     assert_eq!(amount(&mut host, "2026-11", food), 16_800);
 
     // One month only: a planned income, a different percent, and no gas budget.
-    budget(&mut host, "set_income", json!({"month": "2026-12", "base": "planned", "planned_cents": 600_000})).unwrap();
-    budget(&mut host, "set_target", json!({"category_id": food, "kind": "percent", "value": 5, "month": "2026-12"})).unwrap();
-    budget(&mut host, "set_target", json!({"category_id": gas, "kind": "none", "month": "2026-12"})).unwrap();
+    budget(
+        &mut host,
+        "set_income",
+        json!({"month": "2026-12", "base": "planned", "planned_cents": 600_000}),
+    )
+    .unwrap();
+    budget(
+        &mut host,
+        "set_target",
+        json!({"category_id": food, "kind": "percent", "value": 5, "month": "2026-12"}),
+    )
+    .unwrap();
+    budget(
+        &mut host,
+        "set_target",
+        json!({"category_id": gas, "kind": "none", "month": "2026-12"}),
+    )
+    .unwrap();
     assert_eq!(amount(&mut host, "2026-12", food), 30_000);
     assert_eq!(amount(&mut host, "2026-12", gas), Value::Null);
     assert_eq!(amount(&mut host, "2026-11", gas), 6000);
@@ -414,24 +587,51 @@ fn budget_targets_follow_income_and_month_overrides() {
     assert_eq!(s["income_actual_cents"], 500_000);
     assert_eq!(s["budgeted_cents"], 30_000);
     assert_eq!(s["unbudgeted_cents"], 570_000);
-    let groceries = s["categories"].as_array().unwrap().iter().find(|c| c["category_id"] == food).unwrap();
+    let groceries = s["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["category_id"] == food)
+        .unwrap();
     assert_eq!(groceries["spent_cents"], 12_345);
     assert_eq!(groceries["this_month_only"], true);
 
     // Clearing the month's override falls back to the every-month target.
-    budget(&mut host, "clear_target", json!({"category_id": food, "month": "2026-12"})).unwrap();
+    budget(
+        &mut host,
+        "clear_target",
+        json!({"category_id": food, "month": "2026-12"}),
+    )
+    .unwrap();
     assert_eq!(amount(&mut host, "2026-12", food), 24_000);
 
     // Only spending categories, and only sensible values.
-    let err = budget(&mut host, "set_target", json!({"category_id": pay, "kind": "fixed", "value": 1})).unwrap_err();
+    let err = budget(
+        &mut host,
+        "set_target",
+        json!({"category_id": pay, "kind": "fixed", "value": 1}),
+    )
+    .unwrap_err();
     assert!(err.contains("an income account"), "{err}");
-    let err = budget(&mut host, "set_target", json!({"category_id": food, "kind": "percent", "value": 150})).unwrap_err();
+    let err = budget(
+        &mut host,
+        "set_target",
+        json!({"category_id": food, "kind": "percent", "value": 150}),
+    )
+    .unwrap_err();
     assert!(err.contains("between 0 and 100"), "{err}");
-    let err = budget(&mut host, "set_target", json!({"category_id": food, "kind": "none"})).unwrap_err();
+    let err = budget(
+        &mut host,
+        "set_target",
+        json!({"category_id": food, "kind": "none"}),
+    )
+    .unwrap_err();
     assert!(err.contains("clear_target"), "{err}");
 
     // All of it is one undo group.
-    host.book().undo(&Ctx::user(), UndoTarget::Group("b".into())).unwrap();
+    host.book()
+        .undo(&Ctx::user(), UndoTarget::Group("b".into()))
+        .unwrap();
     assert_eq!(amount(&mut host, "2026-12", food), Value::Null);
 }
 
@@ -439,23 +639,36 @@ fn budget_targets_follow_income_and_month_overrides() {
 fn a_turned_off_plugin_is_listed_but_doesnt_run() {
     let dir = TempDir::new("off");
     install_defaults(&dir.0).unwrap();
-    let off = std::collections::BTreeSet::from(["import-review".to_string(), "history-classifier".to_string()]);
+    let off = std::collections::BTreeSet::from([
+        "import-review".to_string(),
+        "history-classifier".to_string(),
+    ]);
     let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &off).unwrap();
     assert!(host.problems.is_empty(), "{:?}", host.problems);
     assert!(host.plugins().all(|p| !off.contains(&p.manifest.id)));
     let names: Vec<&str> = host.turned_off.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(names, ["History classifier", "Import review"]);
 
-    let err = host.command(Ctx::user(), "import-review", "list", json!({})).unwrap_err();
+    let err = host
+        .command(Ctx::user(), "import-review", "list", json!({}))
+        .unwrap_err();
     assert!(err.to_string().contains("is turned off"), "{err}");
 
     // Without the classifier and review queue, an import just lands.
-    let chq = id(&act(&mut host, json!({"action": "account.create", "name": "Chequing", "kind": "asset"})));
+    let chq = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Chequing", "kind": "asset"}),
+    ));
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
-    let out = host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+    let out = host
+        .import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
+        .unwrap();
     assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
 
     host.reload(&dir.0, &Default::default()).unwrap();
     assert!(host.turned_off.is_empty());
-    assert!(host.command(Ctx::user(), "import-review", "list", json!({})).is_ok());
+    assert!(
+        host.command(Ctx::user(), "import-review", "list", json!({}))
+            .is_ok()
+    );
 }

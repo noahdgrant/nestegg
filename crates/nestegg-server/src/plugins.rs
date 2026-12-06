@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use nestegg_plugins::{Host, Manifest, DEFAULT_PLUGINS};
-use serde_json::{json, Value};
+use nestegg_plugins::{DEFAULT_PLUGINS, Host, Manifest};
+use serde_json::{Value, json};
 
 fn entry(m: &Manifest, status: &str, plugins_dir: &Path) -> Value {
     json!({

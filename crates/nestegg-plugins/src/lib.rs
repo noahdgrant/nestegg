@@ -9,9 +9,9 @@ mod defaults;
 mod host;
 mod manifest;
 
-pub use defaults::{install_defaults, DEFAULT_PLUGINS};
-pub use host::{check_page_scripts, Host, LoadedPlugin, PluginProblem, Outcome};
-pub use manifest::{Manifest, Permissions, EVENTS, KINDS};
+pub use defaults::{DEFAULT_PLUGINS, install_defaults};
+pub use host::{Host, LoadedPlugin, Outcome, PluginProblem, check_page_scripts};
+pub use manifest::{EVENTS, KINDS, Manifest, Permissions};
 
 use thiserror::Error;
 
@@ -30,4 +30,3 @@ pub enum Error {
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
-

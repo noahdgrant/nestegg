@@ -1,15 +1,15 @@
 use std::path::Path;
 
 use chrono::{NaiveDate, Utc};
-use rusqlite::types::ValueRef;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::actions::{Action, Body, Event, ImportRow, TxnInput};
 use crate::error::{Error, Result};
-use crate::model::{check_currency, Account, AccountKind, Posting, Transaction};
+use crate::model::{Account, AccountKind, Posting, Transaction, check_currency};
 use crate::schema;
 
 /// Who is making a change and how.
@@ -76,13 +76,30 @@ pub enum UndoTarget {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Inverse {
-    DeleteAccount { id: i64 },
-    RestoreAccount { account: Account },
-    DeleteTransaction { id: i64 },
-    RestoreTransaction { transaction: Transaction },
-    DeleteImportBatch { batch_id: i64 },
-    RestoreBookCurrency { currency: String, accounts: Vec<i64> },
-    RestorePrice { date: String, currency: String, rate: Option<f64> },
+    DeleteAccount {
+        id: i64,
+    },
+    RestoreAccount {
+        account: Account,
+    },
+    DeleteTransaction {
+        id: i64,
+    },
+    RestoreTransaction {
+        transaction: Transaction,
+    },
+    DeleteImportBatch {
+        batch_id: i64,
+    },
+    RestoreBookCurrency {
+        currency: String,
+        accounts: Vec<i64>,
+    },
+    RestorePrice {
+        date: String,
+        currency: String,
+        rate: Option<f64>,
+    },
     RestorePluginData {
         plugin_id: String,
         collection: String,
@@ -175,7 +192,9 @@ impl Book {
         keep: bool,
         f: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
     ) -> std::result::Result<T, E> {
-        self.conn.execute_batch("SAVEPOINT nestegg_batch").map_err(Error::from)?;
+        self.conn
+            .execute_batch("SAVEPOINT nestegg_batch")
+            .map_err(Error::from)?;
         let out = f(self);
         let sql = if keep && out.is_ok() {
             "RELEASE nestegg_batch"
@@ -208,13 +227,7 @@ impl Book {
                 apply_inverse(&tx, op)?;
             }
         }
-        let undo_id = log_change(
-            &tx,
-            ctx,
-            "change.undo",
-            &json!({ "changes": ids }),
-            &[],
-        )?;
+        let undo_id = log_change(&tx, ctx, "change.undo", &json!({ "changes": ids }), &[])?;
         for id in &ids {
             tx.execute(
                 "UPDATE changes SET undone_by = ?1 WHERE id = ?2",
@@ -230,7 +243,9 @@ impl Book {
     /// Changes whenever another connection commits to the book. Poll it to
     /// notice changes made by other processes (the CLI, an agent).
     pub fn data_version(&self) -> Result<i64> {
-        Ok(self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+        Ok(self
+            .conn
+            .query_row("PRAGMA data_version", [], |r| r.get(0))?)
     }
 
     pub fn account(&self, id: i64) -> Result<Account> {
@@ -332,24 +347,25 @@ impl Book {
             stmt.query_map([], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?
         };
-        self.conn.authorizer(Some(move |ctx: AuthContext<'_>| match ctx.action {
-            AuthAction::Select | AuthAction::Function { .. } | AuthAction::Recursive => {
-                Authorization::Allow
-            }
-            // Top-level reads must name a view; reads inside a view are fine.
-            // An empty column is SQLite counting rows (COUNT(*) through a
-            // flattened view): it exposes a row count only.
-            AuthAction::Read {
-                table_name,
-                column_name,
-            } if ctx.accessor.is_some()
-                || views.contains(table_name)
-                || column_name.is_empty() =>
-            {
-                Authorization::Allow
-            }
-            _ => Authorization::Deny,
-        }))?;
+        self.conn
+            .authorizer(Some(move |ctx: AuthContext<'_>| match ctx.action {
+                AuthAction::Select | AuthAction::Function { .. } | AuthAction::Recursive => {
+                    Authorization::Allow
+                }
+                // Top-level reads must name a view; reads inside a view are fine.
+                // An empty column is SQLite counting rows (COUNT(*) through a
+                // flattened view): it exposes a row count only.
+                AuthAction::Read {
+                    table_name,
+                    column_name,
+                } if ctx.accessor.is_some()
+                    || views.contains(table_name)
+                    || column_name.is_empty() =>
+                {
+                    Authorization::Allow
+                }
+                _ => Authorization::Deny,
+            }))?;
         let result = self.query(sql);
         self.conn
             .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
@@ -368,7 +384,9 @@ impl Book {
     pub fn publish_view(&mut self, name: &str, select: &str) -> Result<()> {
         let ok = !name.is_empty()
             && !name.starts_with("v_")
-            && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
         if !ok {
             return Err(Error::invalid(format!(
                 "view name '{name}' must be lowercase letters, digits and _, and not start with v_"
@@ -387,9 +405,11 @@ impl Book {
         let create = format!("CREATE VIEW {name} AS {select}");
         let existing: Option<(String, Option<String>)> = self
             .conn
-            .query_row("SELECT type, sql FROM sqlite_master WHERE name = ?1", [name], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT type, sql FROM sqlite_master WHERE name = ?1",
+                [name],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()?;
         match existing {
             None => {}
@@ -430,16 +450,27 @@ impl Book {
 
     /// Column names a view or query returns.
     pub fn columns_of(&self, view: &str) -> Result<Vec<String>> {
-        let stmt = self.conn.prepare(&format!("SELECT * FROM {view} LIMIT 0"))?;
+        let stmt = self
+            .conn
+            .prepare(&format!("SELECT * FROM {view} LIMIT 0"))?;
         Ok(stmt.column_names().map(|c| c.to_string()).collect())
     }
 
-    pub fn plugin_data_get(&self, plugin_id: &str, collection: &str, key: &str) -> Result<Option<Value>> {
+    pub fn plugin_data_get(
+        &self,
+        plugin_id: &str,
+        collection: &str,
+        key: &str,
+    ) -> Result<Option<Value>> {
         plugin_data_get(&self.conn, plugin_id, collection, key)
     }
 
     /// All documents in a plugin's collection as (key, value), ordered by key.
-    pub fn plugin_data_list(&self, plugin_id: &str, collection: &str) -> Result<Vec<(String, Value)>> {
+    pub fn plugin_data_list(
+        &self,
+        plugin_id: &str,
+        collection: &str,
+    ) -> Result<Vec<(String, Value)>> {
         let mut stmt = self.conn.prepare(
             "SELECT key, value_json FROM plugin_data WHERE plugin_id = ?1 AND collection = ?2 ORDER BY key",
         )?;
@@ -456,7 +487,11 @@ impl Book {
 
 // ---- action execution ----------------------------------------------------
 
-fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(Value, Vec<Inverse>)> {
+fn exec(
+    conn: &Connection,
+    action: &Action,
+    events: &mut Vec<Event>,
+) -> Result<(Value, Vec<Inverse>)> {
     match action {
         Action::AccountCreate {
             name,
@@ -491,7 +526,7 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
             };
             let parent = match parent_id {
                 Some(p) if *p == *id => {
-                    return Err(Error::invalid("an account cannot be its own parent"))
+                    return Err(Error::invalid("an account cannot be its own parent"));
                 }
                 Some(p) => {
                     load_account(conn, *p)?;
@@ -554,7 +589,9 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
             events.push(changed(update.id, "updated"));
             Ok((
                 json!({ "id": update.id, "postings": postings }),
-                vec![Inverse::RestoreTransaction { transaction: before }],
+                vec![Inverse::RestoreTransaction {
+                    transaction: before,
+                }],
             ))
         }
         Action::TransactionDelete { id } => {
@@ -563,14 +600,19 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
             events.push(changed(*id, "deleted"));
             Ok((
                 json!({ "id": id }),
-                vec![Inverse::RestoreTransaction { transaction: before }],
+                vec![Inverse::RestoreTransaction {
+                    transaction: before,
+                }],
             ))
         }
         Action::TransactionSetCategory { id, category_id } => {
             let before = load_transaction(conn, *id)?;
             let category = load_account(conn, *category_id)?;
             if category.archived {
-                return Err(Error::invalid(format!("account '{}' is archived", category.name)));
+                return Err(Error::invalid(format!(
+                    "account '{}' is archived",
+                    category.name
+                )));
             }
             // The category side is every posting not on an asset/liability account.
             let mut category_postings = Vec::new();
@@ -606,7 +648,9 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
             events.push(changed(*id, "updated"));
             Ok((
                 json!({ "id": id, "category_id": category_id }),
-                vec![Inverse::RestoreTransaction { transaction: before }],
+                vec![Inverse::RestoreTransaction {
+                    transaction: before,
+                }],
             ))
         }
         Action::ImportRows {
@@ -617,7 +661,8 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
         } => import_rows(conn, *account_id, file_name, parser, rows, events),
         Action::BookSetCurrency { currency } => {
             let new = check_currency(currency)?;
-            let count: i64 = conn.query_row("SELECT COUNT(*) FROM transactions", [], |r| r.get(0))?;
+            let count: i64 =
+                conn.query_row("SELECT COUNT(*) FROM transactions", [], |r| r.get(0))?;
             if count > 0 {
                 return Err(Error::invalid(
                     "the book's currency can only be set while it has no transactions",
@@ -628,22 +673,42 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
             let accounts = stmt
                 .query_map([&old], |r| r.get(0))?
                 .collect::<rusqlite::Result<Vec<i64>>>()?;
-            conn.execute("UPDATE accounts SET currency = ?1 WHERE currency = ?2", params![new, old])?;
-            conn.execute("UPDATE book_settings SET value = ?1 WHERE key = 'currency'", [&new])?;
+            conn.execute(
+                "UPDATE accounts SET currency = ?1 WHERE currency = ?2",
+                params![new, old],
+            )?;
+            conn.execute(
+                "UPDATE book_settings SET value = ?1 WHERE key = 'currency'",
+                [&new],
+            )?;
             // Choosing stays chosen, even after an undo: the prompt is for new books.
-            conn.execute("UPDATE book_settings SET value = '1' WHERE key = 'currency_chosen'", [])?;
+            conn.execute(
+                "UPDATE book_settings SET value = '1' WHERE key = 'currency_chosen'",
+                [],
+            )?;
             Ok((
                 json!({ "currency": new }),
-                vec![Inverse::RestoreBookCurrency { currency: old, accounts }],
+                vec![Inverse::RestoreBookCurrency {
+                    currency: old,
+                    accounts,
+                }],
             ))
         }
-        Action::PriceSet { date, currency, rate } => {
+        Action::PriceSet {
+            date,
+            currency,
+            rate,
+        } => {
             let currency = check_currency(currency)?;
             if currency == book_currency(conn)? {
-                return Err(Error::invalid(format!("{currency} is the book's currency; its rate is always 1")));
+                return Err(Error::invalid(format!(
+                    "{currency} is the book's currency; its rate is always 1"
+                )));
             }
             if !(rate.is_finite() && *rate > 0.0) {
-                return Err(Error::invalid(format!("rate must be a positive number, got {rate}")));
+                return Err(Error::invalid(format!(
+                    "rate must be a positive number, got {rate}"
+                )));
             }
             let date = date.to_string();
             let before = price_get(conn, &date, &currency)?;
@@ -654,7 +719,11 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
             )?;
             Ok((
                 json!({ "date": date, "currency": currency, "rate": rate }),
-                vec![Inverse::RestorePrice { date, currency, rate: before }],
+                vec![Inverse::RestorePrice {
+                    date,
+                    currency,
+                    rate: before,
+                }],
             ))
         }
         Action::PriceDelete { date, currency } => {
@@ -662,10 +731,17 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
             let date = date.to_string();
             let before = price_get(conn, &date, &currency)?
                 .ok_or_else(|| Error::not_found("price", format!("{currency} on {date}")))?;
-            conn.execute("DELETE FROM prices WHERE date = ?1 AND currency = ?2", params![date, currency])?;
+            conn.execute(
+                "DELETE FROM prices WHERE date = ?1 AND currency = ?2",
+                params![date, currency],
+            )?;
             Ok((
                 json!({ "date": date, "currency": currency }),
-                vec![Inverse::RestorePrice { date, currency, rate: Some(before) }],
+                vec![Inverse::RestorePrice {
+                    date,
+                    currency,
+                    rate: Some(before),
+                }],
             ))
         }
         Action::PluginDataPut {
@@ -680,7 +756,13 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
                  VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT (plugin_id, collection, key)
                  DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
-                params![plugin_id, collection, key, value.to_string(), Utc::now().to_rfc3339()],
+                params![
+                    plugin_id,
+                    collection,
+                    key,
+                    value.to_string(),
+                    Utc::now().to_rfc3339()
+                ],
             )?;
             Ok((
                 Value::Null,
@@ -757,7 +839,10 @@ fn import_rows(
         )));
     }
     if account.archived {
-        return Err(Error::invalid(format!("account '{}' is archived", account.name)));
+        return Err(Error::invalid(format!(
+            "account '{}' is archived",
+            account.name
+        )));
     }
     conn.execute(
         "INSERT INTO import_batches (account_id, file_name, parser, imported_at) VALUES (?1, ?2, ?3, ?4)",
@@ -812,7 +897,13 @@ fn import_rows(
             conn,
             txn_id,
             &[
-                Posting { account_id, amount_cents: row.amount_cents, value_cents: value, memo: None, cleared: false },
+                Posting {
+                    account_id,
+                    amount_cents: row.amount_cents,
+                    value_cents: value,
+                    memo: None,
+                    cleared: false,
+                },
                 Posting {
                     account_id: uncategorized,
                     amount_cents: -value.unwrap_or(row.amount_cents),
@@ -846,7 +937,12 @@ fn import_rows(
     ))
 }
 
-fn plugin_data_get(conn: &Connection, plugin_id: &str, collection: &str, key: &str) -> Result<Option<Value>> {
+fn plugin_data_get(
+    conn: &Connection,
+    plugin_id: &str,
+    collection: &str,
+    key: &str,
+) -> Result<Option<Value>> {
     let raw: Option<String> = conn
         .query_row(
             "SELECT value_json FROM plugin_data WHERE plugin_id = ?1 AND collection = ?2 AND key = ?3",
@@ -907,7 +1003,8 @@ fn resolve_postings(conn: &Connection, input: &TxnInput) -> Result<Vec<Posting>>
                     ));
                 }
                 Some(c) => c,
-                None if other.currency != account.currency && other.currency != book_currency(conn)?
+                None if other.currency != account.currency
+                    && other.currency != book_currency(conn)?
                     && account.currency != book_currency(conn)? =>
                 {
                     return Err(Error::invalid(format!(
@@ -934,8 +1031,20 @@ fn resolve_postings(conn: &Connection, input: &TxnInput) -> Result<Vec<Posting>>
                 None => -amount_cents,
             };
             vec![
-                Posting { account_id, amount_cents, value_cents: None, memo: None, cleared: false },
-                Posting { account_id: category, amount_cents: other_amount, value_cents: None, memo: None, cleared: false },
+                Posting {
+                    account_id,
+                    amount_cents,
+                    value_cents: None,
+                    memo: None,
+                    cleared: false,
+                },
+                Posting {
+                    account_id: category,
+                    amount_cents: other_amount,
+                    value_cents: None,
+                    memo: None,
+                    cleared: false,
+                },
             ]
         }
     };
@@ -971,7 +1080,12 @@ fn resolve_postings(conn: &Connection, input: &TxnInput) -> Result<Vec<Posting>>
         0 => {}
         1 => {
             let (i, a) = &missing[0];
-            let others: i128 = postings.iter().enumerate().filter(|(j, _)| j != i).map(|(_, p)| value(p)).sum();
+            let others: i128 = postings
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| j != i)
+                .map(|(_, p)| value(p))
+                .sum();
             let v = i64::try_from(-others).map_err(|_| Error::invalid("amounts are too large"))?;
             check_value(a, postings[*i].amount_cents, v)?;
             postings[*i].value_cents = Some(v);
@@ -979,7 +1093,8 @@ fn resolve_postings(conn: &Connection, input: &TxnInput) -> Result<Vec<Posting>>
         _ => {
             for (i, a) in &missing {
                 let rate = rate_for(conn, &a.currency, input.date)?;
-                postings[*i].value_cents = Some((postings[*i].amount_cents as f64 * rate).round() as i64);
+                postings[*i].value_cents =
+                    Some((postings[*i].amount_cents as f64 * rate).round() as i64);
             }
             // Rounding each value can leave a cent or two over; the largest
             // converted posting absorbs it.
@@ -996,11 +1111,15 @@ fn resolve_postings(conn: &Connection, input: &TxnInput) -> Result<Vec<Posting>>
     }
     let sum: i128 = postings.iter().map(value).sum();
     if sum != 0 {
-        return Err(Error::invalid(if postings.iter().any(|p| p.value_cents.is_some()) {
-            format!("postings must sum to zero in the book's currency ({book}); their values sum to {sum} cents")
-        } else {
-            format!("postings must sum to zero; they sum to {sum} cents")
-        }));
+        return Err(Error::invalid(
+            if postings.iter().any(|p| p.value_cents.is_some()) {
+                format!(
+                    "postings must sum to zero in the book's currency ({book}); their values sum to {sum} cents"
+                )
+            } else {
+                format!("postings must sum to zero; they sum to {sum} cents")
+            },
+        ));
     }
     if postings.iter().all(|p| p.amount_cents == 0) {
         return Err(Error::invalid("all postings are zero"));
@@ -1037,7 +1156,11 @@ fn rate_for(conn: &Connection, currency: &str, date: NaiveDate) -> Result<f64> {
 }
 
 fn book_currency(conn: &Connection) -> Result<String> {
-    Ok(conn.query_row("SELECT value FROM book_settings WHERE key = 'currency'", [], |r| r.get(0))?)
+    Ok(conn.query_row(
+        "SELECT value FROM book_settings WHERE key = 'currency'",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 fn price_get(conn: &Connection, date: &str, currency: &str) -> Result<Option<f64>> {
@@ -1071,7 +1194,14 @@ fn insert_postings(conn: &Connection, txn_id: i64, postings: &[Posting]) -> Resu
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
     for p in postings {
-        stmt.execute(params![txn_id, p.account_id, p.amount_cents, p.value_cents, p.memo, p.cleared])?;
+        stmt.execute(params![
+            txn_id,
+            p.account_id,
+            p.amount_cents,
+            p.value_cents,
+            p.memo,
+            p.cleared
+        ])?;
     }
     Ok(())
 }
@@ -1111,12 +1241,22 @@ fn apply_inverse(conn: &Connection, op: &Inverse) -> Result<()> {
             )?;
         }
         Inverse::RestoreBookCurrency { currency, accounts } => {
-            conn.execute("UPDATE book_settings SET value = ?1 WHERE key = 'currency'", [currency])?;
+            conn.execute(
+                "UPDATE book_settings SET value = ?1 WHERE key = 'currency'",
+                [currency],
+            )?;
             for id in accounts {
-                conn.execute("UPDATE accounts SET currency = ?1 WHERE id = ?2", params![currency, id])?;
+                conn.execute(
+                    "UPDATE accounts SET currency = ?1 WHERE id = ?2",
+                    params![currency, id],
+                )?;
             }
         }
-        Inverse::RestorePrice { date, currency, rate } => match rate {
+        Inverse::RestorePrice {
+            date,
+            currency,
+            rate,
+        } => match rate {
             Some(r) => {
                 conn.execute(
                     "INSERT INTO prices (date, currency, rate) VALUES (?1, ?2, ?3)
@@ -1125,7 +1265,10 @@ fn apply_inverse(conn: &Connection, op: &Inverse) -> Result<()> {
                 )?;
             }
             None => {
-                conn.execute("DELETE FROM prices WHERE date = ?1 AND currency = ?2", params![date, currency])?;
+                conn.execute(
+                    "DELETE FROM prices WHERE date = ?1 AND currency = ?2",
+                    params![date, currency],
+                )?;
             }
         },
         Inverse::DeleteTransaction { id } => {
@@ -1139,7 +1282,12 @@ fn apply_inverse(conn: &Connection, op: &Inverse) -> Result<()> {
             )?;
             conn.execute("DELETE FROM import_batches WHERE id = ?1", [batch_id])?;
         }
-        Inverse::RestorePluginData { plugin_id, collection, key, value } => match value {
+        Inverse::RestorePluginData {
+            plugin_id,
+            collection,
+            key,
+            value,
+        } => match value {
             Some(v) => {
                 conn.execute(
                     "INSERT INTO plugin_data (plugin_id, collection, key, value_json, updated_at)

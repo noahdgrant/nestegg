@@ -41,7 +41,10 @@ pub(crate) fn record(book: &Path, plugin_id: &str, message: &str) -> std::io::Re
             .collect();
         return std::fs::write(&path, text);
     }
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?;
     writeln!(f, "{}", serde_json::to_string(&entry)?)
 }
 
@@ -69,12 +72,17 @@ fn read(path: &Path) -> Vec<PageError> {
 }
 
 fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
 }
 
 fn newest_mtime(dir: &Path) -> f64 {
     let mut newest = 0.0f64;
-    let Ok(rd) = std::fs::read_dir(dir) else { return newest };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return newest;
+    };
     for e in rd.flatten() {
         let p = e.path();
         let t = if p.is_dir() {

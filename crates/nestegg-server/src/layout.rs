@@ -50,7 +50,10 @@ pub fn check(v: &Value) -> Result<(), String> {
         return Err("\"pages\" is empty".into());
     }
     for (i, p) in pages.iter().enumerate() {
-        let id = p.get("id").and_then(Value::as_str).ok_or(format!("page {i} needs an \"id\""))?;
+        let id = p
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or(format!("page {i} needs an \"id\""))?;
         p.get("title")
             .and_then(Value::as_str)
             .ok_or(format!("page '{id}' needs a \"title\""))?;

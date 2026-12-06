@@ -3,8 +3,17 @@ use std::io::Write;
 use nestegg_core::{Book, Ctx, UndoTarget};
 use nestegg_gnucash::{import, read_file};
 
-fn account(id: &str, name: &str, kind: &str, parent: Option<&str>, cmdty: &str, slots: &str) -> String {
-    let parent = parent.map(|p| format!(r#"<act:parent type="guid">{p}</act:parent>"#)).unwrap_or_default();
+fn account(
+    id: &str,
+    name: &str,
+    kind: &str,
+    parent: Option<&str>,
+    cmdty: &str,
+    slots: &str,
+) -> String {
+    let parent = parent
+        .map(|p| format!(r#"<act:parent type="guid">{p}</act:parent>"#))
+        .unwrap_or_default();
     format!(
         r#"<gnc:account version="2.0.0"><act:name>{name}</act:name><act:id type="guid">{id}</act:id>
 <act:type>{kind}</act:type><act:commodity><cmdty:space>CURRENCY</cmdty:space><cmdty:id>{cmdty}</cmdty:id></act:commodity>
@@ -13,10 +22,18 @@ fn account(id: &str, name: &str, kind: &str, parent: Option<&str>, cmdty: &str, 
 }
 
 fn slot(key: &str, value: &str) -> String {
-    format!(r#"<slot><slot:key>{key}</slot:key><slot:value type="string">{value}</slot:value></slot>"#)
+    format!(
+        r#"<slot><slot:key>{key}</slot:key><slot:value type="string">{value}</slot:value></slot>"#
+    )
 }
 
-fn txn(date: &str, desc: &str, currency: &str, extra: &str, splits: &[(&str, &str, char)]) -> String {
+fn txn(
+    date: &str,
+    desc: &str,
+    currency: &str,
+    extra: &str,
+    splits: &[(&str, &str, char)],
+) -> String {
     let splits: String = splits
         .iter()
         .map(|(acct, value, rec)| {
@@ -40,9 +57,23 @@ fn txn(date: &str, desc: &str, currency: &str, extra: &str, splits: &[(&str, &st
 fn book_xml(extra_txns: &str) -> String {
     let accounts = [
         account("root", "Root Account", "ROOT", None, "CAD", ""),
-        account("assets", "Assets", "ASSET", Some("root"), "CAD", &slot("placeholder", "true")),
+        account(
+            "assets",
+            "Assets",
+            "ASSET",
+            Some("root"),
+            "CAD",
+            &slot("placeholder", "true"),
+        ),
         account("chq", "Chequing", "BANK", Some("assets"), "CAD", ""),
-        account("old", "Old Savings", "BANK", Some("assets"), "CAD", &slot("hidden", "true")),
+        account(
+            "old",
+            "Old Savings",
+            "BANK",
+            Some("assets"),
+            "CAD",
+            &slot("hidden", "true"),
+        ),
         account("usd", "US Savings", "BANK", Some("assets"), "USD", ""),
         account("visa", "Visa", "CREDIT", Some("root"), "CAD", ""),
         account("exp", "Expenses", "EXPENSE", Some("root"), "CAD", ""),
@@ -59,13 +90,57 @@ fn book_xml(extra_txns: &str) -> String {
     let notes = r#"<trn:num>42</trn:num><trn:slots><slot><slot:key>notes</slot:key><slot:value type="string">split with Sam</slot:value></slot>
 <slot><slot:key>date-posted</slot:key><slot:value type="gdate"><gdate>2026-11-03</gdate></slot:value></slot></trn:slots>"#;
     let txns = [
-        txn("2026-10-01", "Opening", "CAD", "", &[("chq", "100000/100", 'y'), ("old", "5000/100", 'n'), ("eq", "-105000/100", 'n')]),
-        txn("2026-10-02", "Old savings closed", "CAD", "", &[("chq", "5000/100", 'c'), ("old", "-5000/100", 'c')]),
-        txn("2026-10-15", "PAYROLL", "CAD", "", &[("chq", "250000/100", 'c'), ("sal", "-250000/100", 'n')]),
+        txn(
+            "2026-10-01",
+            "Opening",
+            "CAD",
+            "",
+            &[
+                ("chq", "100000/100", 'y'),
+                ("old", "5000/100", 'n'),
+                ("eq", "-105000/100", 'n'),
+            ],
+        ),
+        txn(
+            "2026-10-02",
+            "Old savings closed",
+            "CAD",
+            "",
+            &[("chq", "5000/100", 'c'), ("old", "-5000/100", 'c')],
+        ),
+        txn(
+            "2026-10-15",
+            "PAYROLL",
+            "CAD",
+            "",
+            &[("chq", "250000/100", 'c'), ("sal", "-250000/100", 'n')],
+        ),
         // A grocery run paid half by Visa, half from chequing (3 splits).
-        txn("2026-11-02 23:00:00", "NO FRILLS", "CAD", notes, &[("groc", "8743/100", 'n'), ("visa", "-4000/100", 'n'), ("chq", "-4743/100", 'n')]),
-        txn("2026-11-05", "MYSTERY", "CAD", "", &[("imb", "1250/100", 'n'), ("chq", "-1250/100", 'n')]),
-        txn("2026-11-06", "Bank interest", "CAD", "", &[("chq", "3/100", 'n'), ("int-i", "-3/100", 'n')]),
+        txn(
+            "2026-11-02 23:00:00",
+            "NO FRILLS",
+            "CAD",
+            notes,
+            &[
+                ("groc", "8743/100", 'n'),
+                ("visa", "-4000/100", 'n'),
+                ("chq", "-4743/100", 'n'),
+            ],
+        ),
+        txn(
+            "2026-11-05",
+            "MYSTERY",
+            "CAD",
+            "",
+            &[("imb", "1250/100", 'n'), ("chq", "-1250/100", 'n')],
+        ),
+        txn(
+            "2026-11-06",
+            "Bank interest",
+            "CAD",
+            "",
+            &[("chq", "3/100", 'n'), ("int-i", "-3/100", 'n')],
+        ),
     ]
     .concat();
     format!(
@@ -96,7 +171,10 @@ fn gz(text: &str) -> Vec<u8> {
 }
 
 fn ctx() -> Ctx {
-    Ctx { group_id: Some("gc".into()), ..Ctx::new("user") }
+    Ctx {
+        group_id: Some("gc".into()),
+        ..Ctx::new("user")
+    }
 }
 
 fn rows(book: &Book, sql: &str) -> Vec<serde_json::Map<String, serde_json::Value>> {
@@ -119,33 +197,66 @@ fn imports_accounts_transactions_and_cleared_status_with_matching_balances() {
     assert_eq!(r.cleared_postings, 4);
     assert_eq!(r.first_date.as_deref(), Some("2026-10-01"));
     assert!(r.skipped.is_empty(), "{:?}", r.skipped);
-    assert!(r.notes.iter().any(|n| n.contains("empty GnuCash budget")), "{:?}", r.notes);
-    assert!(r.notes.iter().any(|n| n.contains("1 stock and fund prices")), "{:?}", r.notes);
+    assert!(
+        r.notes.iter().any(|n| n.contains("empty GnuCash budget")),
+        "{:?}",
+        r.notes
+    );
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.contains("1 stock and fund prices")),
+        "{:?}",
+        r.notes
+    );
 
     let bal = |path: &str| -> i64 {
         rows(&book, &format!(
             "SELECT b.balance_cents FROM v_balances b JOIN v_accounts a ON a.id = b.account_id WHERE a.path = '{path}'"
         ))[0]["balance_cents"].as_i64().unwrap()
     };
-    assert_eq!(bal("Assets:Chequing"), 100000 + 5000 + 250000 - 4743 - 1250 + 3);
+    assert_eq!(
+        bal("Assets:Chequing"),
+        100000 + 5000 + 250000 - 4743 - 1250 + 3
+    );
     assert_eq!(bal("Visa"), -4000);
     assert_eq!(bal("Expenses:Food:Groceries"), 8743);
-    assert_eq!(bal("Uncategorized"), 1250, "GnuCash's Imbalance account became Uncategorized");
+    assert_eq!(
+        bal("Uncategorized"),
+        1250,
+        "GnuCash's Imbalance account became Uncategorized"
+    );
     assert_eq!(bal("Income:Interest"), -3);
     assert_eq!(bal("Expenses:Interest"), 0);
 
     // The posted-date slot wins over the timestamp; number and notes go in the memo.
-    let t = &rows(&book, "SELECT date, payee, memo FROM v_transactions WHERE payee = 'NO FRILLS' LIMIT 1")[0];
+    let t = &rows(
+        &book,
+        "SELECT date, payee, memo FROM v_transactions WHERE payee = 'NO FRILLS' LIMIT 1",
+    )[0];
     assert_eq!(t["date"], "2026-11-03");
     assert_eq!(t["memo"], "No. 42: split with Sam");
     let kinds = rows(&book, "SELECT kind FROM v_accounts WHERE path = 'Visa'");
     assert_eq!(kinds[0]["kind"], "liability");
-    assert_eq!(rows(&book, "SELECT archived FROM v_accounts WHERE name = 'Old Savings'")[0]["archived"], 1);
+    assert_eq!(
+        rows(
+            &book,
+            "SELECT archived FROM v_accounts WHERE name = 'Old Savings'"
+        )[0]["archived"],
+        1
+    );
 
     // The import is one group: one undo removes all of it.
-    book.undo(&Ctx::user(), UndoTarget::Group("gc".into())).unwrap();
-    assert_eq!(rows(&book, "SELECT COUNT(*) AS n FROM v_accounts")[0]["n"], 1);
-    assert_eq!(rows(&book, "SELECT COUNT(*) AS n FROM v_postings")[0]["n"], 0);
+    book.undo(&Ctx::user(), UndoTarget::Group("gc".into()))
+        .unwrap();
+    assert_eq!(
+        rows(&book, "SELECT COUNT(*) AS n FROM v_accounts")[0]["n"],
+        1
+    );
+    assert_eq!(
+        rows(&book, "SELECT COUNT(*) AS n FROM v_postings")[0]["n"],
+        0
+    );
 }
 
 #[test]
@@ -154,28 +265,69 @@ fn dry_run_saves_nothing_and_a_used_account_or_book_we_cant_represent_stops_it()
     let mut book = Book::open_in_memory().unwrap();
     let r = import(&mut book, &g, &ctx(), true).unwrap();
     assert!(r.dry_run && r.balances_match);
-    assert_eq!(rows(&book, "SELECT COUNT(*) AS n FROM v_accounts")[0]["n"], 1);
+    assert_eq!(
+        rows(&book, "SELECT COUNT(*) AS n FROM v_accounts")[0]["n"],
+        1
+    );
 
     // A stock account in use can't come across.
     let stock = format!(
         r#"<gnc:account version="2.0.0"><act:name>AAPL</act:name><act:id type="guid">aapl</act:id><act:type>STOCK</act:type>
 <act:commodity><cmdty:space>NASDAQ</cmdty:space><cmdty:id>AAPL</cmdty:id></act:commodity><act:parent type="guid">assets</act:parent></gnc:account>{}"#,
-        txn("2026-11-07", "Buy", "CAD", "", &[("aapl", "30000/100|1/1", 'n'), ("chq", "-30000/100", 'n')])
+        txn(
+            "2026-11-07",
+            "Buy",
+            "CAD",
+            "",
+            &[("aapl", "30000/100|1/1", 'n'), ("chq", "-30000/100", 'n')]
+        )
     );
-    let err = import(&mut book, &read_file(book_xml(&stock).as_bytes()).unwrap(), &ctx(), false).unwrap_err().to_string();
-    assert!(err.contains("Assets:AAPL: STOCK accounts aren't supported"), "{err}");
-    assert_eq!(rows(&book, "SELECT COUNT(*) AS n FROM v_accounts")[0]["n"], 1, "nothing saved");
+    let err = import(
+        &mut book,
+        &read_file(book_xml(&stock).as_bytes()).unwrap(),
+        &ctx(),
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains("Assets:AAPL: STOCK accounts aren't supported"),
+        "{err}"
+    );
+    assert_eq!(
+        rows(&book, "SELECT COUNT(*) AS n FROM v_accounts")[0]["n"],
+        1,
+        "nothing saved"
+    );
 
     // Fractions of a cent can't either.
-    let odd = txn("2026-11-08", "Odd", "CAD", "", &[("chq", "1/1000", 'n'), ("sal", "-1/1000", 'n')]);
-    let err = import(&mut book, &read_file(book_xml(&odd).as_bytes()).unwrap(), &ctx(), false).unwrap_err().to_string();
+    let odd = txn(
+        "2026-11-08",
+        "Odd",
+        "CAD",
+        "",
+        &[("chq", "1/1000", 'n'), ("sal", "-1/1000", 'n')],
+    );
+    let err = import(
+        &mut book,
+        &read_file(book_xml(&odd).as_bytes()).unwrap(),
+        &ctx(),
+        false,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(err.contains("not a whole number of cents"), "{err}");
 
     // Only into a new book.
     let g = read_file(book_xml("").as_bytes()).unwrap();
     import(&mut book, &g, &ctx(), false).unwrap();
-    let err = import(&mut book, &g, &ctx(), false).unwrap_err().to_string();
-    assert!(err.contains("already has accounts or transactions"), "{err}");
+    let err = import(&mut book, &g, &ctx(), false)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("already has accounts or transactions"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -194,9 +346,30 @@ fn accounts_in_other_currencies_keep_their_amounts_and_values() {
     // account, valued from the nearest rate.
     let extra = [
         account("usint", "US Interest", "INCOME", Some("inc"), "USD", ""),
-        txn("2026-11-07", "To US savings", "CAD", "", &[("usd", "140000/100|100000/100", 'n'), ("chq", "-140000/100", 'n')]),
-        txn("2026-11-30", "US interest", "USD", "", &[("usd", "500/100", 'n'), ("int-i", "-500/100|-700/100", 'n')]),
-        txn("2026-12-01", "More US interest", "USD", "", &[("usd", "300/100", 'n'), ("usint", "-300/100", 'n')]),
+        txn(
+            "2026-11-07",
+            "To US savings",
+            "CAD",
+            "",
+            &[
+                ("usd", "140000/100|100000/100", 'n'),
+                ("chq", "-140000/100", 'n'),
+            ],
+        ),
+        txn(
+            "2026-11-30",
+            "US interest",
+            "USD",
+            "",
+            &[("usd", "500/100", 'n'), ("int-i", "-500/100|-700/100", 'n')],
+        ),
+        txn(
+            "2026-12-01",
+            "More US interest",
+            "USD",
+            "",
+            &[("usd", "300/100", 'n'), ("usint", "-300/100", 'n')],
+        ),
     ]
     .concat();
     let g = read_file(book_xml(&extra).as_bytes()).unwrap();
@@ -208,16 +381,41 @@ fn accounts_in_other_currencies_keep_their_amounts_and_values() {
             "SELECT p.amount_cents, p.value_cents, p.currency FROM v_postings p JOIN v_accounts a ON a.id = p.account_id
              WHERE p.payee = '{payee}' AND a.path = '{path}'"
         ))[0];
-        (r["amount_cents"].as_i64().unwrap(), r["value_cents"].as_i64().unwrap(), r["currency"].as_str().unwrap().to_string())
+        (
+            r["amount_cents"].as_i64().unwrap(),
+            r["value_cents"].as_i64().unwrap(),
+            r["currency"].as_str().unwrap().to_string(),
+        )
     };
-    assert_eq!(posting("To US savings", "Assets:US Savings"), (100000, 140000, "USD".into()));
-    assert_eq!(posting("To US savings", "Assets:Chequing"), (-140000, -140000, "CAD".into()));
-    assert_eq!(posting("US interest", "Assets:US Savings"), (500, 700, "USD".into()));
-    assert_eq!(posting("US interest", "Income:Interest"), (-700, -700, "CAD".into()));
+    assert_eq!(
+        posting("To US savings", "Assets:US Savings"),
+        (100000, 140000, "USD".into())
+    );
+    assert_eq!(
+        posting("To US savings", "Assets:Chequing"),
+        (-140000, -140000, "CAD".into())
+    );
+    assert_eq!(
+        posting("US interest", "Assets:US Savings"),
+        (500, 700, "USD".into())
+    );
+    assert_eq!(
+        posting("US interest", "Income:Interest"),
+        (-700, -700, "CAD".into())
+    );
     // The transfer's 1.40 on Nov 7 is nearer than the 1.39 price of Nov 1.
-    assert_eq!(posting("More US interest", "Assets:US Savings"), (300, 420, "USD".into()));
-    assert_eq!(posting("More US interest", "Income:US Interest"), (-300, -420, "USD".into()));
-    let bal = &rows(&book, "SELECT balance_cents, book_cents FROM v_balances b JOIN v_accounts a ON a.id = b.account_id WHERE a.path = 'Assets:US Savings'")[0];
+    assert_eq!(
+        posting("More US interest", "Assets:US Savings"),
+        (300, 420, "USD".into())
+    );
+    assert_eq!(
+        posting("More US interest", "Income:US Interest"),
+        (-300, -420, "USD".into())
+    );
+    let bal = &rows(
+        &book,
+        "SELECT balance_cents, book_cents FROM v_balances b JOIN v_accounts a ON a.id = b.account_id WHERE a.path = 'Assets:US Savings'",
+    )[0];
     assert_eq!(bal["balance_cents"], 100800);
     assert_eq!(bal["book_cents"], 141120, "at the latest rate, 1.40");
 }
