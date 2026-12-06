@@ -5,12 +5,41 @@
       "id": "accounts",
       "title": "Accounts",
       "columns": "280px 1fr",
-      "regions": [{ "mod": "accounts-sidebar" }, { "mod": "register" }]
+      "regions": [
+        {
+          "mod": "accounts-sidebar"
+        },
+        {
+          "mod": "register"
+        }
+      ]
     },
     {
       "id": "review",
       "title": "Import & review",
-      "regions": [{ "mod": "import-review" }]
+      "regions": [
+        {
+          "mod": "import-review"
+        }
+      ]
+    },
+    {
+      "id": "budget",
+      "title": "Budget",
+      "regions": [
+        {
+          "mod": "budget"
+        }
+      ]
+    },
+    {
+      "id": "spending",
+      "title": "Spending",
+      "regions": [
+        {
+          "mod": "spending-chart"
+        }
+      ]
     }
   ]
 }

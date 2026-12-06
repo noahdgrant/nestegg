@@ -1,0 +1,14 @@
+#chart { width: 100%; }
+#chart svg { display: block; overflow: visible; }
+#chart text { font: 12px var(--font); fill: var(--muted); }
+#chart .total { fill: var(--text); font-weight: 600; }
+#chart .grid { stroke: var(--border); }
+#chart .budget { stroke: var(--text); stroke-width: 2; stroke-dasharray: 5 3; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.legend button { all: unset; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; }
+.legend button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.legend button[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+.legend button[aria-pressed="false"] .swatch { opacity: 0.3; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.budget-key { width: 16px; height: 0; border-top: 2px dashed var(--text); display: inline-block; }
+.table-wrap { overflow-x: auto; }

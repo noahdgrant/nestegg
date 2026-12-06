@@ -1,0 +1,200 @@
+// Spending chart: stacked bars of spending per month by category, the month's
+// total budget as a dashed line when i_budget_amounts has one, and a table.
+// Click a legend entry to hide a category; the scale follows what's shown.
+"use strict";
+const { el, svg, money, moneyText } = nestegg;
+
+const HEIGHT = 300;
+const MARGIN = { top: 24, right: 8, bottom: 28, left: 56 };
+const SLOTS = 8;
+let range = 12; // months shown; 0 = all
+const hidden = new Set();
+let data = null;
+
+const monthLabel = (m, withYear) => {
+  const [y, mo] = m.split("-").map(Number);
+  return new Date(y, mo - 1, 1).toLocaleDateString(undefined, withYear ? { month: "short", year: "numeric" } : { month: "short" });
+};
+const shortMoney = (cents) => {
+  const d = cents / 100;
+  if (Math.abs(d) >= 1000) return `$${(d / 1000).toFixed(d % 1000 === 0 ? 0 : 1)}k`;
+  return `$${Math.round(d)}`;
+};
+
+/** A "nice" axis maximum and step (1, 2, 2.5 or 5 × 10^n) for about 5 ticks. */
+function niceScale(max) {
+  if (max <= 0) return { top: 10000, step: 2000 };
+  const raw = max / 5;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((f) => f * pow).find((s) => s >= raw);
+  return { top: Math.ceil(max / step) * step, step };
+}
+
+async function load() {
+  const rows = await nestegg.query(`
+    SELECT substr(p.date, 1, 7) AS month, p.account_id AS category_id, p.account_name AS name,
+           a.system_key = 'uncategorized' AS uncategorized, SUM(p.amount_cents) AS cents
+    FROM v_postings p JOIN v_accounts a ON a.id = p.account_id
+    WHERE p.account_kind = 'expense'
+    GROUP BY 1, 2 ORDER BY 1`);
+  // Several budget mods could provide amounts; take the largest per category.
+  const budgets = await nestegg.query(`
+    SELECT month, SUM(amount_cents) AS cents FROM (
+      SELECT month, category_id, MAX(amount_cents) AS amount_cents FROM i_budget_amounts GROUP BY 1, 2
+    ) GROUP BY 1`);
+  let months = [...new Set(rows.map((r) => r.month))].sort();
+  if (range && months.length > range) months = months.slice(-range);
+  const shown = rows.filter((r) => months.includes(r.month));
+
+  // Categories by total spend, Uncategorized last; past 8, the rest are "Other".
+  const totals = new Map();
+  for (const r of shown) {
+    const t = totals.get(r.category_id) ?? { id: r.category_id, name: r.name, uncategorized: !!r.uncategorized, cents: 0 };
+    t.cents += r.cents;
+    totals.set(r.category_id, t);
+  }
+  let cats = [...totals.values()].sort((a, b) => a.uncategorized - b.uncategorized || b.cents - a.cents);
+  const other = cats.length > SLOTS ? cats.slice(SLOTS - 1) : [];
+  if (other.length) {
+    const ids = new Set(other.map((c) => c.id));
+    cats = [...cats.slice(0, SLOTS - 1), { id: "other", name: `Other (${other.length})`, ids, cents: 0 }];
+  }
+  cats.forEach((c, i) => (c.color = `var(--series-${i + 1})`));
+  const key = (r) => (other.some((c) => c.id === r.category_id) ? "other" : r.category_id);
+  const cell = new Map(); // `${month}|${cat}` -> cents
+  for (const r of shown) {
+    const k = `${r.month}|${key(r)}`;
+    cell.set(k, (cell.get(k) ?? 0) + r.cents);
+  }
+  const budget = new Map(budgets.map((b) => [b.month, b.cents]));
+  data = { months, cats, cell, budget, hasBudget: months.some((m) => budget.has(m)) };
+}
+
+function legend() {
+  return el(
+    "div",
+    { class: "legend" },
+    data.cats.map((c) =>
+      el(
+        "button",
+        {
+          "aria-pressed": String(!hidden.has(c.id)),
+          title: hidden.has(c.id) ? `Show ${c.name}` : `Hide ${c.name}`,
+          onclick: () => {
+            hidden.has(c.id) ? hidden.delete(c.id) : hidden.add(c.id);
+            draw();
+          },
+        },
+        el("span", { class: "swatch", style: `background:${c.color}` }),
+        c.name,
+      ),
+    ),
+    data.hasBudget ? el("span", { class: "row", style: "gap:6px;font-size:13px" }, el("span", { class: "budget-key" }), "Budget") : null,
+  );
+}
+
+function chart(width) {
+  const { months, cats, cell, budget } = data;
+  const visible = cats.filter((c) => !hidden.has(c.id));
+  const stackOf = (m) => visible.reduce((s, c) => s + (cell.get(`${m}|${c.id}`) ?? 0), 0);
+  // Budget lines only make sense when every category is shown.
+  const showBudget = data.hasBudget && hidden.size === 0;
+  const max = Math.max(0, ...months.map(stackOf), ...(showBudget ? months.map((m) => budget.get(m) ?? 0) : []));
+  const { top, step } = niceScale(max);
+  const plotW = width - MARGIN.left - MARGIN.right;
+  const plotH = HEIGHT - MARGIN.top - MARGIN.bottom;
+  const y = (cents) => MARGIN.top + plotH - (cents / top) * plotH;
+  const band = plotW / months.length;
+  const barW = Math.min(64, band * 0.6);
+  const withYear = new Set(months.map((m) => m.slice(0, 4))).size > 1;
+
+  const parts = [];
+  for (let v = 0; v <= top + 1; v += step) {
+    parts.push(svg("line", { class: "grid", x1: MARGIN.left, x2: width - MARGIN.right, y1: y(v), y2: y(v) }));
+    parts.push(svg("text", { x: MARGIN.left - 8, y: y(v) + 4, "text-anchor": "end" }, shortMoney(v)));
+  }
+  months.forEach((m, i) => {
+    const x = MARGIN.left + band * i + (band - barW) / 2;
+    let acc = 0;
+    for (const c of visible) {
+      const cents = cell.get(`${m}|${c.id}`) ?? 0;
+      if (cents <= 0) continue;
+      const y0 = y(acc);
+      const y1 = y(acc + cents);
+      // A 2px gap between segments, as long as the segment stays visible.
+      const h = Math.max(1, y0 - y1 - (y0 - y1 > 3 ? 2 : 0));
+      parts.push(
+        svg("rect", { x, y: y1, width: barW, height: h, fill: c.color, rx: 2 },
+          svg("title", {}, `${c.name}, ${monthLabel(m, true)}: ${moneyText(cents)}`)),
+      );
+      acc += cents;
+    }
+    const b = budget.get(m);
+    const lineY = showBudget && b != null ? y(b) : Infinity;
+    if (acc > 0) {
+      // Above the bar, and above the budget line when that's higher.
+      parts.push(svg("text", { class: "total", x: x + barW / 2, y: Math.min(y(acc), lineY) - 6, "text-anchor": "middle" }, moneyText(acc)));
+    }
+    if (showBudget && b != null) {
+      parts.push(
+        svg("line", { class: "budget", x1: x - 6, x2: x + barW + 6, y1: y(b), y2: y(b) },
+          svg("title", {}, `Budget, ${monthLabel(m, true)}: ${moneyText(b)}`)),
+      );
+    }
+    parts.push(svg("text", { x: x + barW / 2, y: HEIGHT - 8, "text-anchor": "middle" }, monthLabel(m, withYear)));
+  });
+  return svg("svg", { width, height: HEIGHT, role: "img", "aria-label": "Monthly spending by category" }, parts);
+}
+
+function table() {
+  const { months, cats, cell, budget, hasBudget } = data;
+  const head = el("tr", {}, el("th", {}, "Category"), months.map((m) => el("th", { class: "num" }, monthLabel(m, true))), el("th", { class: "num" }, "Total"));
+  const body = cats.map((c) => {
+    const vals = months.map((m) => cell.get(`${m}|${c.id}`) ?? 0);
+    return el("tr", {},
+      el("td", {}, el("span", { class: "row", style: "gap:6px" }, el("span", { class: "swatch", style: `background:${c.color}` }), c.name)),
+      vals.map((v) => el("td", { class: "num" }, money(v))),
+      el("td", { class: "num" }, money(vals.reduce((a, b) => a + b, 0))));
+  });
+  const monthTotals = months.map((m) => cats.reduce((s, c) => s + (cell.get(`${m}|${c.id}`) ?? 0), 0));
+  const rows = [...body, el("tr", {}, el("td", {}, el("strong", {}, "Total")),
+    monthTotals.map((v) => el("td", { class: "num" }, el("strong", {}, money(v)))),
+    el("td", { class: "num" }, el("strong", {}, money(monthTotals.reduce((a, b) => a + b, 0)))))];
+  if (hasBudget) {
+    const b = months.map((m) => budget.get(m));
+    rows.push(el("tr", {}, el("td", { class: "muted" }, "Budget"),
+      b.map((v) => el("td", { class: "num muted" }, v == null ? "—" : moneyText(v))),
+      el("td", { class: "num muted" }, moneyText(b.reduce((a, v) => a + (v ?? 0), 0)))));
+  }
+  return el("div", { class: "table-wrap" }, el("table", { class: "data" }, el("thead", {}, head), el("tbody", {}, rows)));
+}
+
+function draw() {
+  const app = document.getElementById("app");
+  const picker = el(
+    "select",
+    { "aria-label": "Months shown", onchange: async (e) => ((range = Number(e.target.value)), await load(), draw()) },
+    [6, 12, 0].map((n) => el("option", { value: n, selected: n === range }, n ? `Last ${n} months` : "All months")),
+  );
+  const head = el("div", { class: "row" }, el("h2", { style: "margin:0" }, "Spending by category"), el("span", { class: "spacer" }), picker);
+  if (!data.months.length) {
+    app.replaceChildren(head, el("div", { class: "empty" }, "No spending yet. Import a bank file or add transactions."));
+    return;
+  }
+  const holder = el("div", { id: "chart" });
+  app.replaceChildren(head, el("div", { class: "card stack" }, holder, legend()), table());
+  holder.append(chart(holder.clientWidth || 600));
+}
+
+async function refresh() {
+  await load();
+  draw();
+}
+
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => data && draw(), 150);
+});
+nestegg.ready.then(refresh);
+nestegg.onData(refresh);

@@ -1,0 +1,74 @@
+-- Budget amounts per month and category, computed live from the budget's
+-- settings and actual income, so they never go stale.
+--   targets    key <category_id>          {kind: "percent"|"fixed", value}
+--   overrides  key <YYYY-MM>:<category_id> same shape, for one month
+--   income     key <YYYY-MM> or "default"  {base: "last_month"|"this_month"|"planned", planned_cents}
+-- percent: value is a % of the month's income base; fixed: value is cents.
+SELECT month, category_id, kind, value, income_base, base_cents, amount_cents FROM (
+  WITH RECURSIVE
+    doc AS (
+      SELECT collection, key, value_json AS v FROM mod_data WHERE mod_id = 'budget'
+    ),
+    bounds AS (
+      SELECT
+        COALESCE((SELECT MIN(substr(date, 1, 7)) FROM v_postings), strftime('%Y-%m', 'now')) AS first,
+        MAX(
+          strftime('%Y-%m', 'now', 'start of month', '+1 month'),
+          COALESCE((SELECT MAX(substr(key, 1, 7)) FROM doc WHERE collection IN ('overrides', 'income') AND key GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]*'), '')
+        ) AS last
+    ),
+    months(month) AS (
+      SELECT first FROM bounds
+      UNION ALL
+      SELECT strftime('%Y-%m', month || '-01', '+1 month') FROM months, bounds WHERE month < bounds.last
+    ),
+    income(month, cents) AS (
+      SELECT substr(date, 1, 7), -SUM(amount_cents) FROM v_postings
+      WHERE account_kind = 'income' GROUP BY 1
+    ),
+    settings AS (
+      SELECT m.month,
+        COALESCE(
+          (SELECT json_extract(v, '$.base') FROM doc WHERE collection = 'income' AND key = m.month),
+          (SELECT json_extract(v, '$.base') FROM doc WHERE collection = 'income' AND key = 'default'),
+          'last_month') AS income_base,
+        COALESCE(
+          (SELECT json_extract(v, '$.planned_cents') FROM doc WHERE collection = 'income' AND key = m.month),
+          (SELECT json_extract(v, '$.planned_cents') FROM doc WHERE collection = 'income' AND key = 'default'),
+          0) AS planned_cents
+      FROM months m
+    ),
+    based AS (
+      SELECT month, income_base,
+        CASE income_base
+          WHEN 'this_month' THEN COALESCE((SELECT cents FROM income i WHERE i.month = s.month), 0)
+          WHEN 'planned' THEN planned_cents
+          ELSE COALESCE((SELECT cents FROM income i WHERE i.month = strftime('%Y-%m', s.month || '-01', '-1 month')), 0)
+        END AS base_cents
+      FROM settings s
+    ),
+    targets AS (
+      SELECT CAST(key AS INTEGER) AS category_id, json_extract(v, '$.kind') AS kind, json_extract(v, '$.value') AS value
+      FROM doc WHERE collection = 'targets'
+    ),
+    overrides AS (
+      SELECT substr(key, 1, 7) AS month, CAST(substr(key, 9) AS INTEGER) AS category_id,
+        json_extract(v, '$.kind') AS kind, json_extract(v, '$.value') AS value
+      FROM doc WHERE collection = 'overrides'
+    ),
+    cells AS (
+      SELECT b.month, c.category_id, b.income_base, b.base_cents,
+        COALESCE(o.kind, t.kind) AS kind, COALESCE(o.value, t.value) AS value
+      FROM based b
+      CROSS JOIN (SELECT category_id FROM targets UNION SELECT category_id FROM overrides) c
+      LEFT JOIN targets t ON t.category_id = c.category_id
+      LEFT JOIN overrides o ON o.month = b.month AND o.category_id = c.category_id
+    )
+  SELECT month, category_id, kind, value, income_base, base_cents,
+    CASE kind
+      WHEN 'percent' THEN CAST(ROUND(base_cents * value / 100.0) AS INTEGER)
+      ELSE CAST(value AS INTEGER)
+    END AS amount_cents
+  FROM cells
+  WHERE kind IN ('percent', 'fixed')
+)

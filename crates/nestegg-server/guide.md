@@ -189,6 +189,7 @@ nestegg screenshot accounts --steps '[
   Size the chart in pixels from its container's width and a fixed height, and redraw on resize; an SVG scaled by `viewBox` to the frame's width blows up its text.
 - **Categorize transactions.** For imported transactions waiting for review, use `nestegg run import-review approve '{"items":[{"transaction_id":1,"category_id":3}, ...]}'`, which sets categories and clears them from the queue in one command. For anything else, `nestegg action transaction.set_category '{"id":..,"category_id":..}'`. Pass your group either way.
 - **A new classifier.** Make a mod that listens to `transaction.imported`, stores suggestions with `nestegg.db.put`, publishes them as a view and `provides` the `suggestions` interface with columns `transaction_id, category_id, category_name, confidence, reason`. The review queue picks the most confident suggestion across classifiers.
+- **Budgets.** Use the budget mod's commands listed above (`set_target`, `set_income`, `summary`, ...); never write its data directly. Amounts per month and category are in `budget_amounts`, and pages or other mods read them through `i_budget_amounts` (`month, category_id, amount_cents`). A percent target is of the month's income base: last month's income by default, or this month's, or a planned amount.
 - **Store settings or results.** Use `nestegg.db` in the mod and publish a view if other mods or pages need to read them.
 
 ## Troubleshooting

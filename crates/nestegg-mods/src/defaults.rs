@@ -41,6 +41,26 @@ pub const DEFAULT_MODS: &[(&str, &[(&str, &str)])] = &[
             ("register.js", include_str!("../../../mods/register/register.js")),
         ],
     ),
+    (
+        "budget",
+        &[
+            ("manifest.json", include_str!("../../../mods/budget/manifest.json")),
+            ("main.js", include_str!("../../../mods/budget/main.js")),
+            ("amounts.sql", include_str!("../../../mods/budget/amounts.sql")),
+            ("index.html", include_str!("../../../mods/budget/index.html")),
+            ("budget.css", include_str!("../../../mods/budget/budget.css")),
+            ("budget.js", include_str!("../../../mods/budget/budget.js")),
+        ],
+    ),
+    (
+        "spending-chart",
+        &[
+            ("manifest.json", include_str!("../../../mods/spending-chart/manifest.json")),
+            ("index.html", include_str!("../../../mods/spending-chart/index.html")),
+            ("chart.css", include_str!("../../../mods/spending-chart/chart.css")),
+            ("chart.js", include_str!("../../../mods/spending-chart/chart.js")),
+        ],
+    ),
 ];
 
 /// Copy any default mod whose folder is missing into `mods_dir`. Existing

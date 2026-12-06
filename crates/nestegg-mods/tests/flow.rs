@@ -362,3 +362,75 @@ fn page_scripts_are_syntax_checked() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].starts_with("bad.js:2:"), "{problems:?}");
 }
+
+#[test]
+fn budget_targets_follow_income_and_month_overrides() {
+    let (_d, mut host, chq, food, gas, pay) = setup("budget");
+    let txn = |host: &mut Host, date: &str, cents: i64, cat: i64| {
+        act(host, json!({"action": "transaction.create", "date": date, "payee": "x", "account_id": chq, "amount_cents": cents, "category_id": cat}));
+    };
+    txn(&mut host, "2026-11-15", 420_000, pay);
+    txn(&mut host, "2026-11-20", -8_000, food);
+    txn(&mut host, "2026-12-15", 500_000, pay);
+    txn(&mut host, "2026-12-02", -12_345, food);
+
+    let budget = |host: &mut Host, cmd: &str, args: Value| -> Result<Value, String> {
+        let out = host.command(Ctx { group_id: Some("b".into()), ..Ctx::new("agent") }, "budget", cmd, args).map_err(|e| e.to_string())?;
+        assert!(out.mod_errors.is_empty(), "{:?}", out.mod_errors);
+        Ok(out.result)
+    };
+    let amount = |host: &mut Host, month: &str, cat: i64| -> Value {
+        let rows = host
+            .book()
+            .query(&format!("SELECT amount_cents FROM budget_amounts WHERE month = '{month}' AND category_id = {cat}"))
+            .unwrap()
+            .rows;
+        rows.first().map(|r| r["amount_cents"].clone()).unwrap_or(Value::Null)
+    };
+
+    budget(&mut host, "set_target", json!({"category_id": food, "kind": "percent", "value": 4})).unwrap();
+    budget(&mut host, "set_target", json!({"category_id": gas, "kind": "fixed", "value": 6000})).unwrap();
+    // The default base is last month's income: Dec is 4% of Nov's $4,200.
+    assert_eq!(amount(&mut host, "2026-12", food), 16_800);
+    assert_eq!(amount(&mut host, "2026-11", food), 0, "no income in Oct");
+    assert_eq!(amount(&mut host, "2026-12", gas), 6000);
+
+    budget(&mut host, "set_income", json!({"base": "this_month"})).unwrap();
+    assert_eq!(amount(&mut host, "2026-12", food), 20_000);
+    assert_eq!(amount(&mut host, "2026-11", food), 16_800);
+
+    // One month only: a planned income, a different percent, and no gas budget.
+    budget(&mut host, "set_income", json!({"month": "2026-12", "base": "planned", "planned_cents": 600_000})).unwrap();
+    budget(&mut host, "set_target", json!({"category_id": food, "kind": "percent", "value": 5, "month": "2026-12"})).unwrap();
+    budget(&mut host, "set_target", json!({"category_id": gas, "kind": "none", "month": "2026-12"})).unwrap();
+    assert_eq!(amount(&mut host, "2026-12", food), 30_000);
+    assert_eq!(amount(&mut host, "2026-12", gas), Value::Null);
+    assert_eq!(amount(&mut host, "2026-11", gas), 6000);
+
+    let s = budget(&mut host, "summary", json!({"month": "2026-12"})).unwrap();
+    assert_eq!(s["income_base"], "planned");
+    assert_eq!(s["income_base_this_month_only"], true);
+    assert_eq!(s["base_cents"], 600_000);
+    assert_eq!(s["income_actual_cents"], 500_000);
+    assert_eq!(s["budgeted_cents"], 30_000);
+    assert_eq!(s["unbudgeted_cents"], 570_000);
+    let groceries = s["categories"].as_array().unwrap().iter().find(|c| c["category_id"] == food).unwrap();
+    assert_eq!(groceries["spent_cents"], 12_345);
+    assert_eq!(groceries["this_month_only"], true);
+
+    // Clearing the month's override falls back to the every-month target.
+    budget(&mut host, "clear_target", json!({"category_id": food, "month": "2026-12"})).unwrap();
+    assert_eq!(amount(&mut host, "2026-12", food), 24_000);
+
+    // Only spending categories, and only sensible values.
+    let err = budget(&mut host, "set_target", json!({"category_id": pay, "kind": "fixed", "value": 1})).unwrap_err();
+    assert!(err.contains("an income account"), "{err}");
+    let err = budget(&mut host, "set_target", json!({"category_id": food, "kind": "percent", "value": 150})).unwrap_err();
+    assert!(err.contains("between 0 and 100"), "{err}");
+    let err = budget(&mut host, "set_target", json!({"category_id": food, "kind": "none"})).unwrap_err();
+    assert!(err.contains("clear_target"), "{err}");
+
+    // All of it is one undo group.
+    host.book().undo(&Ctx::user(), UndoTarget::Group("b".into())).unwrap();
+    assert_eq!(amount(&mut host, "2026-12", food), Value::Null);
+}

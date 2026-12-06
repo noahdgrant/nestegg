@@ -339,7 +339,13 @@ impl Book {
             )));
         }
         let select = select.trim().trim_end_matches(';');
-        if !select.to_ascii_lowercase().starts_with("select") {
+        // Leading "-- comment" lines are fine; the statement must be a SELECT.
+        let first = select
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with("--"))
+            .unwrap_or("");
+        if !first.to_ascii_lowercase().starts_with("select") {
             return Err(Error::invalid(format!("view '{name}' must be a SELECT")));
         }
         let create = format!("CREATE VIEW {name} AS {select}");

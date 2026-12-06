@@ -106,6 +106,55 @@ async fn screenshots_a_layout_page_when_a_browser_is_available() {
         },
     )
     .await;
-    assert!(missing.err().unwrap().to_string().contains("pages: accounts, review"));
+    assert!(missing.err().unwrap().to_string().contains("pages: accounts, review, budget, spending"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn budget_and_spending_pages_render_with_data_and_after_a_change() {
+    use nestegg_core::{Action, Ctx};
+    use nestegg_mods::Host;
+    if find_browser().is_err() {
+        eprintln!("skipped: no browser found");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("nestegg-budget-shot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    install_defaults(&dir.join("config/mods")).unwrap();
+    install_default_layout(&dir.join("config")).unwrap();
+    {
+        let mut host = Host::load(Book::open(dir.join("book.sqlite")).unwrap(), &dir.join("config/mods")).unwrap();
+        let mut act = |v: serde_json::Value| -> i64 {
+            let a: Action = serde_json::from_value(v).unwrap();
+            host.apply(Ctx::user(), a).unwrap().result.result["id"].as_i64().unwrap_or(0)
+        };
+        let chq = act(json!({"action": "account.create", "name": "Chequing", "kind": "asset"}));
+        let food = act(json!({"action": "account.create", "name": "Groceries", "kind": "expense"}));
+        let pay = act(json!({"action": "account.create", "name": "Salary", "kind": "income"}));
+        for (date, cents, cat) in [("2026-10-15", 420_000, pay), ("2026-10-20", -9_000, food), ("2026-11-15", 420_000, pay), ("2026-11-20", -15_000, food)] {
+            act(json!({"action": "transaction.create", "date": date, "payee": "x", "account_id": chq, "amount_cents": cents, "category_id": cat}));
+        }
+        host.command(Ctx::user(), "budget", "set_target", json!({"category_id": food, "kind": "percent", "value": 4})).unwrap();
+    }
+    let cfg = || Config { book: dir.join("book.sqlite"), config_dir: dir.join("config"), port: 0 };
+    let opts = |page: &str, steps| Options {
+        page: Some(page.into()),
+        themes: vec![Theme::Light, Theme::Dark],
+        width: 1000,
+        height: 800,
+        wait: Duration::from_millis(800),
+        out_dir: dir.join("shots"),
+        steps,
+    };
+    let steps = parse_steps(&json!([{"fill": {"text": "Groceries target", "value": "5"}}, {"wait": 400}, {"shot": "edited"}])).unwrap();
+    let shot = screenshot(cfg(), opts("budget", steps)).await.unwrap();
+    assert!(shot.page_errors.is_empty(), "{:?}", shot.page_errors);
+    assert!(shot.overflow.is_empty(), "{:?}", shot.overflow);
+    assert_eq!(shot.steps.len(), 1, "{:?}", shot.steps);
+
+    let steps = parse_steps(&json!([{"click": "Groceries", "mod": "spending-chart"}, {"shot": "hidden"}])).unwrap();
+    let shot = screenshot(cfg(), opts("spending", steps)).await.unwrap();
+    assert!(shot.page_errors.is_empty(), "{:?}", shot.page_errors);
+    assert!(shot.overflow.is_empty(), "{:?}", shot.overflow);
     std::fs::remove_dir_all(&dir).unwrap();
 }

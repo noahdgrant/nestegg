@@ -1,0 +1,20 @@
+{
+  "id": "spending-chart",
+  "name": "Spending chart",
+  "version": "0.1.0",
+  "description": "Monthly spending by category as stacked bars, with each month's total budget when a budget mod provides one.",
+  "kinds": [
+    "view"
+  ],
+  "ui": "index.html",
+  "permissions": {
+    "actions": []
+  },
+  "uses": {
+    "budget_amounts": [
+      "month",
+      "category_id",
+      "amount_cents"
+    ]
+  }
+}

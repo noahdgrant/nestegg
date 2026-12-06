@@ -16,7 +16,7 @@ Spec: https://claude.ai/artifact/NcNZBeLeSDdTc6YhTvpxUY
 
 ## Status
 
-Working today (milestones 1, 3, 4 and 5):
+Working today (milestones 1, 3, 4, 5 and 6):
 
 - Accounts and double-entry transactions; the core rejects postings that don't sum to zero.
 - Simple form (account, amount, category) or detailed postings; no category means Uncategorized.
@@ -28,7 +28,9 @@ Working today (milestones 1, 3, 4 and 5):
   5 second time limit per call. No file, network or process access.
 - Default mods: `generic-csv` (column mapping saved per account), `history-classifier` (suggests
   categories from past choices), `import-review` (queue of imported transactions to approve, with a
-  page to import files), `accounts-sidebar` and `register`.
+  page to import files), `accounts-sidebar`, `register`, `budget` (a monthly target per category,
+  either a percent of income or a fixed amount, with one-month overrides) and `spending-chart`
+  (stacked monthly spending by category against the budget).
 - Web UI (`nestegg serve`): pages built from `layouts/main.json`, each region a mod's page in a
   sandboxed iframe. Editing a mod or the layout reloads the browser; a broken layout keeps the last
   good one and shows the error. Changes made from the CLI show up in the open app within a second.

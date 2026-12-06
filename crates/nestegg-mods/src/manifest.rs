@@ -28,7 +28,8 @@ pub struct Manifest {
     /// Events the mod's `onEvent` receives.
     #[serde(default)]
     pub events: Vec<String>,
-    /// Read-only views the mod publishes: name -> SELECT. The view is created
+    /// Read-only views the mod publishes: name -> SELECT, or the name of a
+    /// `.sql` file in the mod folder holding the SELECT. The view is created
     /// as `<id>_<name>` with `-` replaced by `_`.
     #[serde(default)]
     pub views: BTreeMap<String, String>,

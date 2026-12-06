@@ -137,9 +137,9 @@ impl Action {
         ("import.rows", "Stage parsed bank rows; duplicates are skipped. Usually done by `nestegg import`.",
          r#"{"account_id":2,"file_name":"nov.csv","parser":"manual","rows":[{"date":"2026-11-02","amount_cents":-8743,"payee":"NO FRILLS","memo":null,"bank_id":null}]}"#),
         ("mod.data.put", "Store a mod document (mods normally use nestegg.db.put).",
-         r#"{"mod_id":"budget","collection":"targets","key":"3","value":{"percent":12}}"#),
+         r#"{"mod_id":"my-mod","collection":"settings","key":"theme","value":{"color":"green"}}"#),
         ("mod.data.delete", "Delete a mod document.",
-         r#"{"mod_id":"budget","collection":"targets","key":"3"}"#),
+         r#"{"mod_id":"my-mod","collection":"settings","key":"theme"}"#),
     ];
 }
 

@@ -258,6 +258,18 @@ impl Host {
         };
 
         for (name, select) in &manifest.views {
+            // "file.sql" (a name ending in .sql) reads the SELECT from the mod folder.
+            let select = if select.trim_end().ends_with(".sql") && !select.contains(char::is_whitespace) {
+                let file = dir.join(select.trim());
+                if !file.starts_with(dir) || select.contains("..") {
+                    return Err(Error::Mod(format!("view '{name}': {select} must be inside the mod folder")));
+                }
+                std::fs::read_to_string(&file)
+                    .map_err(|e| Error::Mod(format!("view '{name}': {select}: {e}")))?
+            } else {
+                select.clone()
+            };
+            let select = &select;
             self.shared
                 .book
                 .borrow_mut()
