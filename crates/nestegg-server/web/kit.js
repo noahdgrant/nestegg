@@ -15,8 +15,10 @@
 //                                      page, e.g. the selected account_id
 //   nestegg.onData(fn)                 called after any change to the book
 //   nestegg.toast(message, kind?)
-// Helpers: nestegg.el(tag, props, ...children), nestegg.money(cents),
-//          nestegg.sqlNumber(value)
+// Helpers: nestegg.el(tag, props, ...children), nestegg.svg(...) for SVG,
+//          nestegg.money(cents) (a span), nestegg.moneyText(cents),
+//          nestegg.parseMoney(text), nestegg.sqlNumber(value)
+// Uncaught errors are shown to the user and listed by `nestegg check`.
 "use strict";
 (() => {
   let seq = 0;
@@ -51,6 +53,15 @@
     }
   });
 
+  // Report uncaught errors so the user sees them and `nestegg check` lists
+  // them for agents.
+  const report = (message, source, line) =>
+    call("error", { message: String(message), source: source || "", line: line || 0 }).catch(() => {});
+  window.addEventListener("error", (e) => report(e.message, e.filename, e.lineno));
+  window.addEventListener("unhandledrejection", (e) =>
+    report(e.reason?.message ?? e.reason, e.reason?.stack?.split("\n")[1]?.trim(), 0),
+  );
+
   const ready = call("hello").then((r) => {
     state = r?.state || {};
   });
@@ -74,13 +85,35 @@
     return node;
   }
 
+  /** Build an SVG element, same props as el(). Use for charts. */
+  function svg(tag, props = {}, ...children) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === "class") node.setAttribute("class", v);
+      else if (k === "text") node.textContent = v;
+      else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, v === true ? "" : String(v));
+    }
+    for (const c of children.flat()) {
+      if (c === null || c === undefined || c === false) continue;
+      node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return node;
+  }
+
   const number = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  /** "$1,234.56" / "−$12.00" as a span with class "amount" (+ "neg"). */
+  /** "$1,234.56" / "−$12.00" as text. */
+  function moneyText(cents) {
+    const n = Number(cents) || 0;
+    return (n < 0 ? "−$" : "$") + number.format(Math.abs(n) / 100);
+  }
+
+  /** moneyText in a span with class "amount" (+ "neg" when negative). */
   function money(cents) {
     const n = Number(cents) || 0;
-    const text = (n < 0 ? "−$" : "$") + number.format(Math.abs(n) / 100);
-    return el("span", { class: n < 0 ? "amount neg" : "amount" }, text);
+    return el("span", { class: n < 0 ? "amount neg" : "amount" }, moneyText(n));
   }
 
   /** Parse "12.34" / "-12" / "(5.00)" into integer cents, or null. */
@@ -126,7 +159,9 @@
     onData: (fn) => dataListeners.push(fn),
     toast: (message, kind = "info") => call("toast", { message, kind }),
     el,
+    svg,
     money,
+    moneyText,
     parseMoney,
     sqlNumber,
   });

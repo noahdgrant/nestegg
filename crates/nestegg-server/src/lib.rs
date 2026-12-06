@@ -35,6 +35,11 @@ use tokio_stream::StreamExt as _;
 
 /// Check `layouts/main.json` in a config folder: Ok, or what is wrong.
 /// A missing layout is fine; the default is used.
+mod guide;
+pub mod page_errors;
+pub use guide::{guide, write_agent_files, GuidePaths};
+pub use layout::install_default as install_default_layout;
+
 pub fn check_layout(config_dir: &Path) -> Result<(), String> {
     if !config_dir.join("layouts/main.json").exists() {
         return Ok(());
@@ -83,6 +88,7 @@ struct AppState {
     token: Arc<str>,
     port: u16,
     events: broadcast::Sender<String>,
+    book: Arc<Path>,
     config_dir: Arc<Path>,
     layout: Arc<Mutex<layout::LayoutState>>,
 }
@@ -94,6 +100,18 @@ impl AppState {
 
     fn notify(&self, kind: &str) {
         let _ = self.events.send(json!({ "type": kind }).to_string());
+    }
+
+    /// Regenerate AGENTS.md in the config folder from the loaded mods.
+    async fn write_guide(&self) {
+        let (book, config_dir, port) = (self.book.clone(), self.config_dir.clone(), self.port);
+        let text = self
+            .host
+            .run(move |h| guide(h, &GuidePaths { book: &book, config_dir: &config_dir, port }))
+            .await;
+        if let Err(e) = write_agent_files(&self.config_dir, &text) {
+            eprintln!("writing AGENTS.md failed: {e}");
+        }
     }
 }
 
@@ -111,19 +129,27 @@ pub async fn serve(cfg: Config) -> Result<()> {
         std::fs::create_dir_all(dir)?;
     }
 
-    let host = start_host(cfg.book.clone(), mods_dir.clone())?;
+    let (events, _) = broadcast::channel(64);
+    let host = {
+        // The CLI or an agent changed the book: tell open pages to refresh.
+        let events = events.clone();
+        start_host(cfg.book.clone(), mods_dir.clone(), move || {
+            let _ = events.send(json!({ "type": "data" }).to_string());
+        })?
+    };
     let mut token_bytes = [0u8; 24];
     getrandom::fill(&mut token_bytes).map_err(|e| anyhow::anyhow!("random token: {e}"))?;
     let token: String = token_bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let (events, _) = broadcast::channel(64);
     let state = AppState {
         host,
         token: token.into(),
         port: cfg.port,
         events,
+        book: cfg.book.clone().into(),
         config_dir: cfg.config_dir.clone().into(),
         layout: Arc::new(Mutex::new(layout::LayoutState::load(&cfg.config_dir))),
     };
+    state.write_guide().await;
     let _watcher = watch_config(state.clone())?;
 
     let api = Router::new()
@@ -134,6 +160,7 @@ pub async fn serve(cfg: Config) -> Result<()> {
         .route("/mod/{id}/action", post(api_action))
         .route("/mod/{id}/command", post(api_command))
         .route("/mod/{id}/import", post(api_import))
+        .route("/mod/{id}/error", post(api_page_error))
         .layer(middleware::from_fn_with_state(state.clone(), require_token));
 
     let app = Router::new()
@@ -155,7 +182,14 @@ pub async fn serve(cfg: Config) -> Result<()> {
     Ok(())
 }
 
-fn start_host(book_path: PathBuf, mods_dir: PathBuf) -> Result<HostHandle> {
+/// How often the host checks whether another process changed the book.
+const EXTERNAL_POLL: Duration = Duration::from_secs(1);
+
+fn start_host(
+    book_path: PathBuf,
+    mods_dir: PathBuf,
+    on_external_change: impl Fn() + Send + 'static,
+) -> Result<HostHandle> {
     let (tx, rx) = std::sync::mpsc::channel::<Job>();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     std::thread::Builder::new()
@@ -177,8 +211,20 @@ fn start_host(book_path: PathBuf, mods_dir: PathBuf) -> Result<HostHandle> {
                     return;
                 }
             };
-            for job in rx {
-                job(&mut host);
+            let version = |h: &Host| h.book().data_version().ok();
+            let mut seen = version(&host);
+            loop {
+                match rx.recv_timeout(EXTERNAL_POLL) {
+                    Ok(job) => job(&mut host),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                // data_version only moves for commits by other connections.
+                let now = version(&host);
+                if now != seen {
+                    seen = now;
+                    on_external_change();
+                }
             }
         })?;
     ready_rx
@@ -196,6 +242,9 @@ fn watch_config(state: AppState) -> Result<notify::RecommendedWatcher> {
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(ev) = res
             && !matches!(ev.kind, notify::EventKind::Access(_))
+            && !ev.paths.iter().all(|p| {
+                p.file_name().is_some_and(|n| guide::GENERATED.iter().any(|g| n == *g))
+            })
         {
             let _ = tx.send(());
         }
@@ -212,6 +261,7 @@ fn watch_config(state: AppState) -> Result<notify::RecommendedWatcher> {
                 eprintln!("reloading mods failed: {e}");
             }
             state.layout.lock().unwrap().reload(&state.config_dir);
+            state.write_guide().await;
             state.notify("reload");
         }
     });
@@ -260,7 +310,36 @@ async fn require_token(
 // ---- pages and files -------------------------------------------------------
 
 fn js(body: &'static str) -> Response {
-    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], body).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "null"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// Load a page's scripts in CORS mode (see `mod_file`) unless it says
+/// otherwise.
+fn cors_scripts(html: &str) -> String {
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut rest = html;
+    while let Some(i) = rest.find("<script") {
+        let (before, tag) = rest.split_at(i);
+        out.push_str(before);
+        let end = tag.find('>').map_or(tag.len(), |e| e + 1);
+        let open = &tag[..end];
+        if open.contains(" src=") && !open.contains("crossorigin") {
+            out.push_str("<script crossorigin=\"anonymous\"");
+            out.push_str(&open["<script".len()..]);
+        } else {
+            out.push_str(open);
+        }
+        rest = &tag[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn css(body: &'static str) -> Response {
@@ -294,10 +373,14 @@ async fn mod_file(
     if !path.starts_with(&dir) || !path.is_file() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let Ok(bytes) = tokio::fs::read(&path).await else {
+    let Ok(mut bytes) = tokio::fs::read(&path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if ext == "html" {
+        bytes = cors_scripts(&String::from_utf8_lossy(&bytes)).into_bytes();
+    }
+    let mime = match ext {
         "html" => "text/html; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
@@ -318,6 +401,10 @@ async fn mod_file(
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // Mod pages have an opaque ("null") origin. Allowing it lets their
+    // scripts load in CORS mode, so error reports carry real messages
+    // instead of "Script error.".
+    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("null"));
     if let Ok(v) = HeaderValue::from_str(&csp) {
         h.insert(header::CONTENT_SECURITY_POLICY, v);
     }
@@ -457,6 +544,28 @@ async fn api_command(
 }
 
 #[derive(Deserialize)]
+struct PageErrorBody {
+    message: String,
+}
+
+async fn api_page_error(
+    State(s): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Json(b): Json<PageErrorBody>,
+) -> ApiResult {
+    let known = s.host.run({
+        let id = id.clone();
+        move |h| h.get(&id).is_some()
+    });
+    if !known.await {
+        return Err(bad(format!("no mod '{id}'")));
+    }
+    eprintln!("page error in {id}: {}", b.message);
+    page_errors::record(&s.book, &id, &b.message).map_err(bad)?;
+    Ok(Json(json!(null)))
+}
+
+#[derive(Deserialize)]
 struct ImportBody {
     account_id: i64,
     #[serde(default = "default_parser")]
@@ -498,4 +607,16 @@ async fn api_import(
         .map_err(bad)?;
     s.notify("data");
     Ok(Json(out))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn page_scripts_load_in_cors_mode() {
+        let html = r#"<script src="/kit/kit.js"></script><script>inline()</script><script crossorigin="use-credentials" src="a.js"></script>"#;
+        assert_eq!(
+            super::cors_scripts(html),
+            r#"<script crossorigin="anonymous" src="/kit/kit.js"></script><script>inline()</script><script crossorigin="use-credentials" src="a.js"></script>"#
+        );
+    }
 }

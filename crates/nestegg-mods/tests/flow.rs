@@ -307,3 +307,58 @@ fn categorizing_one_refreshes_suggestions_for_similar_payees() {
     host.book().undo(&Ctx::user(), UndoTarget::Last).unwrap();
     assert!(frills(&mut host).iter().all(|i| i["suggestion"].is_null()));
 }
+
+#[test]
+fn dry_run_includes_mod_reactions_and_saves_nothing() {
+    let (_d, mut host, chq, food, _, _) = setup("dry");
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+    let preview = host
+        .import_file(Ctx { dry_run: true, ..Ctx::user() }, chq, "generic-csv", "nov.csv", NOV, mapping.clone())
+        .unwrap();
+    assert!(preview.dry_run && !preview.changed);
+    assert_eq!(preview.result.result["created"].as_array().unwrap().len(), 4);
+    let count = |host: &mut Host, sql: &str| host.book().query(sql).unwrap().rows[0]["n"].clone();
+    assert_eq!(count(&mut host, "SELECT COUNT(*) AS n FROM transactions"), 0);
+    assert_eq!(count(&mut host, "SELECT COUNT(*) AS n FROM mod_data"), 0);
+    assert_eq!(count(&mut host, "SELECT COUNT(*) AS n FROM changes"), 4, "only the 4 account.create");
+
+    host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+    let list = review(&mut host, "list", json!({}));
+    let items: Vec<Value> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["payee"].as_str().unwrap().starts_with("NO FRILLS"))
+        .map(|i| json!({"transaction_id": i["transaction_id"], "category_id": food}))
+        .collect();
+    let out = host
+        .command(Ctx { dry_run: true, ..Ctx::user() }, "import-review", "approve", json!({"items": items}))
+        .unwrap();
+    assert!(out.dry_run);
+    assert_eq!(out.result["approved"].as_array().unwrap().len(), 2);
+    assert_eq!(review(&mut host, "list", json!({})).as_array().unwrap().len(), 4, "dry run kept the queue");
+
+    // The same bulk approve for real.
+    review(&mut host, "approve", json!({"items": items}));
+    assert_eq!(review(&mut host, "list", json!({})).as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn page_scripts_are_syntax_checked() {
+    let dir = TempDir::new("pages");
+    write_mod(
+        &dir.0,
+        "page",
+        json!({"id": "page", "name": "Page", "ui": "index.html"}),
+        "mod.commands.ok = () => 1;",
+    );
+    let m = dir.0.join("page");
+    std::fs::write(m.join("index.html"), "<script src=\"a.js\"></script>").unwrap();
+    std::fs::write(m.join("good.js"), "const x = 1;\nfunction f() { return x; }\n").unwrap();
+    std::fs::write(m.join("module.js"), "import { a } from './good.js';\nexport const b = a;\n").unwrap();
+    std::fs::write(m.join("bad.js"), "const x = 1;\nconst = 2;\n").unwrap();
+    let host = Host::load(Book::open_in_memory().unwrap(), &dir.0).unwrap();
+    let problems = nestegg_mods::check_page_scripts(host.get("page").unwrap());
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].starts_with("bad.js:2:"), "{problems:?}");
+}

@@ -41,6 +41,10 @@ pub struct Manifest {
     /// provider has these columns.
     #[serde(default)]
     pub uses: BTreeMap<String, Vec<String>>,
+    /// What each of the mod's commands takes and does, shown in the agent
+    /// guide: command name -> description.
+    #[serde(default)]
+    pub commands: BTreeMap<String, String>,
 }
 
 /// Lowercase letters, digits and `_`: safe as part of an SQL identifier.

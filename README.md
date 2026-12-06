@@ -7,7 +7,8 @@ and you ask an AI agent to customize the rest: layouts, views, charts, classifie
   typed actions with an undo log, read-only query views. SQLite storage.
 - **Mods (JavaScript, sandboxed):** everything else, including the CSV parser, the import review queue,
   the category classifier and budgeting. Installed by default, replaceable.
-- **Agent access:** the `nestegg` CLI today; a generated `AGENTS.md` and an MCP server later.
+- **Agent access:** Claude, Codex or another coding agent drives the `nestegg` CLI, taught by a skill
+  and a guide generated from your install. An MCP server for chat-only apps comes later.
 
 Spec: https://claude.ai/artifact/NcNZBeLeSDdTc6YhTvpxUY
 
@@ -15,7 +16,7 @@ Spec: https://claude.ai/artifact/NcNZBeLeSDdTc6YhTvpxUY
 
 ## Status
 
-Working today (milestones 1, 3 and 4):
+Working today (milestones 1, 3, 4 and 5):
 
 - Accounts and double-entry transactions; the core rejects postings that don't sum to zero.
 - Simple form (account, amount, category) or detailed postings; no category means Uncategorized.
@@ -30,7 +31,27 @@ Working today (milestones 1, 3 and 4):
   page to import files), `accounts-sidebar` and `register`.
 - Web UI (`nestegg serve`): pages built from `layouts/main.json`, each region a mod's page in a
   sandboxed iframe. Editing a mod or the layout reloads the browser; a broken layout keeps the last
-  good one and shows the error.
+  good one and shows the error. Changes made from the CLI show up in the open app within a second.
+- Agent access: `nestegg skill install`, `nestegg guide`, dry runs that include what mods would do,
+  and `nestegg check` reporting mod, layout and page-script errors, including errors pages hit in
+  the app.
+
+## Let an agent change it
+
+```sh
+nestegg skill install    # ~/.claude/skills/nestegg and ~/.agents/skills/nestegg
+```
+
+Then ask Claude or Codex, from any folder, things like "categorize last month's imports" or "add a
+page with my spending by category". The skill teaches the agent the workflow: read `nestegg guide`,
+preview with `--dry-run`, group its changes so one `nestegg undo --undo-group <id>` reverts them, run
+`nestegg check` after editing mods, and tell you what it changed.
+
+`nestegg guide` is generated from your install: paths, every action with an example, every view with
+its columns, the installed mods with their commands, and how to write mods, pages and layouts. The app
+also writes it to `~/.config/nestegg/AGENTS.md` (with a `CLAUDE.md` that includes it) for agents
+started in that folder. Its fixed text is [crates/nestegg-server/guide.md](crates/nestegg-server/guide.md);
+the skill is [skills/nestegg/SKILL.md](skills/nestegg/SKILL.md).
 
 ## Run the app
 
@@ -74,7 +95,7 @@ A mod is a folder with `manifest.json` and `main.js`. It sets functions on `mod`
 | --- | --- |
 | `mod.parse(text, options)` | parser: return rows `{date, amount_cents, payee, memo?, bank_id?}` |
 | `mod.onEvent(name, payload)` | react to events listed in the manifest |
-| `mod.commands.<name>(args)` | run with `nestegg run <mod> <name> '<json>'` |
+| `mod.commands.<name>(args)` | run with `nestegg run <mod> <name> '<json>'`; describe it in the manifest's `commands` |
 | `nestegg.query(sql)` | read-only; only `v_*` views and views published by mods |
 | `nestegg.action(name, args)` | core actions listed in `permissions.actions` |
 | `nestegg.db.get/put/delete/list` | the mod's own documents, undoable |
@@ -90,7 +111,8 @@ talks to the book through `nestegg`, with the same permissions as the mod:
 
 `nestegg.query`, `nestegg.action`, `nestegg.command` (the mod's own `main.js` commands),
 `nestegg.importFile`, `nestegg.state.get/set/on` (shared by every region on the page, e.g.
-`account_id`), `nestegg.onData` (called after any change), plus `el`, `money` and `parseMoney` helpers.
+`account_id`), `nestegg.onData` (called after any change), plus `el`, `svg`, `money`, `moneyText` and
+`parseMoney` helpers, and `--series-1`…`--series-8` chart colors in the kit CSS.
 See [kit.js](crates/nestegg-server/web/kit.js). Mod pages have no network access; scripts and styles must
 be files in the mod folder or the kit.
 
@@ -116,6 +138,7 @@ provides `suggestions` and the review queue uses it, so another classifier can b
 
 - `crates/nestegg-core`: ledger, import staging, mod storage, actions, undo, views
 - `crates/nestegg-mods`: mod host (QuickJS sandbox, permissions, event delivery)
-- `crates/nestegg-server`: local web server, shell page and UI kit (`web/`)
+- `crates/nestegg-server`: local web server, shell page and UI kit (`web/`), agent guide
 - `crates/nestegg-cli`: the `nestegg` binary (CLI and `serve`; MCP later)
+- `skills/nestegg`: the agent skill
 - `mods/`, `layouts/`: defaults, copied into the config folder when missing

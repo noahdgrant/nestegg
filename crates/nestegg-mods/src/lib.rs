@@ -10,7 +10,7 @@ mod host;
 mod manifest;
 
 pub use defaults::{install_defaults, DEFAULT_MODS};
-pub use host::{Host, LoadedMod, ModProblem, Outcome};
+pub use host::{check_page_scripts, Host, LoadedMod, ModProblem, Outcome};
 pub use manifest::{Manifest, Permissions, EVENTS, KINDS};
 
 use thiserror::Error;

@@ -250,3 +250,24 @@ fn book_persists_to_file() {
     assert_eq!(count(&b, "SELECT COUNT(*) AS n FROM accounts WHERE name = 'Chequing'"), 1);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn other_connections_see_changes_but_not_identical_view_publishes() {
+    let path = std::env::temp_dir().join(format!("nestegg-dv-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let watcher = Book::open(&path).unwrap();
+    let mut writer = Book::open(&path).unwrap();
+    writer.publish_view("demo_view", "SELECT 1 AS one").unwrap();
+    let v0 = watcher.data_version().unwrap();
+
+    writer.publish_view("demo_view", "SELECT 1 AS one").unwrap();
+    assert_eq!(watcher.data_version().unwrap(), v0, "identical publish was written");
+
+    writer
+        .apply(&Ctx::user(), serde_json::from_value(serde_json::json!(
+            {"action": "account.create", "name": "Chequing", "kind": "asset"})).unwrap())
+        .unwrap();
+    assert_ne!(watcher.data_version().unwrap(), v0);
+    drop((watcher, writer));
+    let _ = std::fs::remove_file(&path);
+}

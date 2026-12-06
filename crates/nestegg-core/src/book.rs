@@ -113,7 +113,7 @@ impl Book {
     // ---- actions -------------------------------------------------------
 
     pub fn apply(&mut self, ctx: &Ctx, action: Action) -> Result<Applied> {
-        let tx = self.conn.transaction()?;
+        let mut tx = self.conn.savepoint()?;
         let mut events = Vec::new();
         let (result, inverse) = exec(&tx, &action, &mut events)?;
         let change_id = log_change(
@@ -142,12 +142,27 @@ impl Book {
         }
     }
 
+    /// Start a preview: everything until `end_preview` is rolled back then.
+    /// Lets a whole request, including what mods do in reaction, run as a
+    /// dry run.
+    pub fn begin_preview(&mut self) -> Result<()> {
+        self.conn.execute_batch("SAVEPOINT nestegg_preview")?;
+        Ok(())
+    }
+
+    /// Roll back everything since `begin_preview`.
+    pub fn end_preview(&mut self) -> Result<()> {
+        self.conn
+            .execute_batch("ROLLBACK TO nestegg_preview; RELEASE nestegg_preview")?;
+        Ok(())
+    }
+
     /// Reverse changes. Returns the ids of the changes undone.
     ///
     /// Undo restores the state recorded at the time of each change, so undoing
     /// an older change after later edits to the same record overwrites them.
     pub fn undo(&mut self, ctx: &Ctx, target: UndoTarget) -> Result<Vec<i64>> {
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let ids = undo_targets(&tx, &target)?;
         if ids.is_empty() {
             return Err(Error::NothingToUndo);
@@ -182,6 +197,12 @@ impl Book {
     }
 
     // ---- reads ---------------------------------------------------------
+
+    /// Changes whenever another connection commits to the book. Poll it to
+    /// notice changes made by other processes (the CLI, an agent).
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+    }
 
     pub fn account(&self, id: i64) -> Result<Account> {
         load_account(&self.conn, id)
@@ -312,19 +333,25 @@ impl Book {
         if !select.to_ascii_lowercase().starts_with("select") {
             return Err(Error::invalid(format!("view '{name}' must be a SELECT")));
         }
-        let kind: Option<String> = self
+        let create = format!("CREATE VIEW {name} AS {select}");
+        let existing: Option<(String, Option<String>)> = self
             .conn
-            .query_row("SELECT type FROM sqlite_master WHERE name = ?1", [name], |r| r.get(0))
+            .query_row("SELECT type, sql FROM sqlite_master WHERE name = ?1", [name], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?;
-        match kind.as_deref() {
-            None | Some("view") => {}
-            Some(other) => {
+        match existing {
+            None => {}
+            // Unchanged: skip the write so other processes don't see a change.
+            Some((kind, Some(sql))) if kind == "view" && sql == create => return Ok(()),
+            Some((kind, _)) if kind == "view" => {}
+            Some((other, _)) => {
                 return Err(Error::invalid(format!("'{name}' is already a {other}")));
             }
         }
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute(&format!("DROP VIEW IF EXISTS {name}"), [])?;
-        tx.execute(&format!("CREATE VIEW {name} AS {select}"), [])?;
+        tx.execute(&create, [])?;
         tx.commit()?;
         Ok(())
     }

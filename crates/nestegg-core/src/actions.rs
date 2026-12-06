@@ -116,6 +116,31 @@ impl Action {
         "mod.data.put",
         "mod.data.delete",
     ];
+
+    /// One line and an example per action, for help text and the agent guide.
+    /// A test checks every example parses and every action has one.
+    pub const EXAMPLES: &'static [(&'static str, &'static str, &'static str)] = &[
+        ("account.create", "kind: asset, liability, income, expense or equity. Categories are income/expense accounts.",
+         r#"{"name":"Groceries","kind":"expense","parent_id":null}"#),
+        ("account.update", "Rename or move under a parent. Omitted fields are unchanged.",
+         r#"{"id":3,"name":"Food"}"#),
+        ("account.archive", "Hide an account (archived:false restores it).",
+         r#"{"id":3,"archived":true}"#),
+        ("transaction.create", "Simple form shown. Detailed form: \"postings\":[{\"account_id\",\"amount_cents\",\"memo\"?}] summing to 0.",
+         r#"{"date":"2026-11-02","payee":"NO FRILLS","account_id":2,"amount_cents":-8743,"category_id":3}"#),
+        ("transaction.update", "Replace a transaction's fields and postings (same shapes as create).",
+         r#"{"id":7,"date":"2026-11-02","payee":"NO FRILLS","account_id":2,"amount_cents":-8743,"category_id":3}"#),
+        ("transaction.delete", "Delete a transaction.",
+         r#"{"id":7}"#),
+        ("transaction.set_category", "Move a transaction's one category posting to another category.",
+         r#"{"id":7,"category_id":3}"#),
+        ("import.rows", "Stage parsed bank rows; duplicates are skipped. Usually done by `nestegg import`.",
+         r#"{"account_id":2,"file_name":"nov.csv","parser":"manual","rows":[{"date":"2026-11-02","amount_cents":-8743,"payee":"NO FRILLS","memo":null,"bank_id":null}]}"#),
+        ("mod.data.put", "Store a mod document (mods normally use nestegg.db.put).",
+         r#"{"mod_id":"budget","collection":"targets","key":"3","value":{"percent":12}}"#),
+        ("mod.data.delete", "Delete a mod document.",
+         r#"{"mod_id":"budget","collection":"targets","key":"3"}"#),
+    ];
 }
 
 /// A transaction as written by a person, mod or agent. Give either `postings`
@@ -170,6 +195,22 @@ impl TxnInput {
             _ => Err(Error::invalid(
                 "a transaction needs postings, or account_id and amount_cents",
             )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_action_has_an_example_that_parses() {
+        assert_eq!(Action::EXAMPLES.len(), Action::NAMES.len());
+        for (name, _, example) in Action::EXAMPLES {
+            assert!(Action::NAMES.contains(name), "{name}");
+            let mut v: serde_json::Value = serde_json::from_str(example).unwrap();
+            v["action"] = (*name).into();
+            serde_json::from_value::<Action>(v).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
 }

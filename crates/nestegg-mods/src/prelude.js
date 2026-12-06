@@ -43,6 +43,8 @@ globalThis.__ne_call = (fn, argsJson) => {
       throw new Error(`unknown command '${a.command}' (commands: ${known})`);
     }
     r = c(a.args ?? {});
+  } else if (fn === "commands") {
+    r = Object.keys(mod.commands);
   } else {
     throw new Error(`unknown entry point ${fn}`);
   }

@@ -82,10 +82,15 @@ function approveOne(item, categoryId) {
 
 mod.commands.list = () => pending();
 
-mod.commands.approve = ({ transaction_id, category_id }) => {
-  const item = pending().find((p) => p.transaction_id === Number(transaction_id));
-  if (!item) throw new Error(`transaction ${transaction_id} is not waiting for review`);
-  return approveOne(item, category_id ?? null);
+mod.commands.approve = ({ transaction_id, category_id, items }) => {
+  const queue = pending();
+  const one = ({ transaction_id, category_id }) => {
+    const item = queue.find((p) => p.transaction_id === Number(transaction_id));
+    if (!item) throw new Error(`transaction ${transaction_id} is not waiting for review`);
+    return approveOne(item, category_id ?? null);
+  };
+  if (Array.isArray(items)) return { approved: items.map(one) };
+  return one({ transaction_id, category_id });
 };
 
 mod.commands.approve_all = ({ min_confidence = 0.8 } = {}) => {

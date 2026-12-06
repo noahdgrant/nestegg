@@ -45,7 +45,7 @@ enum Command {
         /// Action arguments as a JSON object.
         #[arg(default_value = "{}")]
         args: String,
-        /// Show the result without saving it.
+        /// Show the result, and what mods would do in reaction, without saving.
         #[arg(long)]
         dry_run: bool,
     },
@@ -74,6 +74,9 @@ enum Command {
         /// Arguments as a JSON object.
         #[arg(default_value = "{}")]
         args: String,
+        /// Show the result, and what mods would do in reaction, without saving.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// List installed mods and any that failed to load.
     Mods,
@@ -95,11 +98,47 @@ enum Command {
         #[arg(long = "undo-group", value_name = "GROUP")]
         undo_group: Option<String>,
     },
+    /// Print the guide for agents: paths, actions, views, installed mods, how
+    /// to write mods and layouts. Also refreshes AGENTS.md in the config folder.
+    Guide,
+    /// The agent skill that teaches Claude, Codex and similar agents to use
+    /// Nestegg from any folder.
+    Skill {
+        #[command(subcommand)]
+        command: SkillCommand,
+    },
     /// Show recent changes, newest first.
     Log {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+}
+
+#[derive(Subcommand)]
+enum SkillCommand {
+    /// Install the skill for your agents: ~/.claude/skills/nestegg (Claude)
+    /// and ~/.agents/skills/nestegg (Codex and others).
+    Install {
+        /// Install into these skills folders instead, e.g. ~/.codex/skills.
+        #[arg(long = "dir", value_name = "SKILLS_DIR")]
+        dirs: Vec<PathBuf>,
+    },
+    /// Print the skill.
+    Show,
+}
+
+const SKILL: &str = include_str!("../../../skills/nestegg/SKILL.md");
+
+/// Default skills folders: Claude's, and the shared one Codex reads.
+fn default_skill_dirs() -> Result<Vec<PathBuf>> {
+    let home = home()?;
+    Ok(vec![home.join(".claude/skills"), home.join(".agents/skills")])
+}
+
+fn skill_installed() -> bool {
+    default_skill_dirs()
+        .map(|dirs| dirs.iter().any(|d| d.join("nestegg/SKILL.md").is_file()))
+        .unwrap_or(true)
 }
 
 fn home() -> Result<PathBuf> {
@@ -152,6 +191,7 @@ impl Cli {
         for dir in install_defaults(&mods)? {
             eprintln!("installed default mod {}", dir.display());
         }
+        nestegg_server::install_default_layout(&self.config_dir()?)?;
         let host = Host::load(self.open_book()?, &mods)?;
         for p in &host.problems {
             eprintln!("warning: mod '{}' did not load: {}", p.mod_id, p.message);
@@ -221,9 +261,10 @@ fn main() -> Result<()> {
             mod_id,
             command,
             args,
+            dry_run,
         } => {
             let args = json_object(args, "ARGS")?;
-            print(&cli.open_host()?.command(cli.ctx(false), mod_id, command, args)?)
+            print(&cli.open_host()?.command(cli.ctx(*dry_run), mod_id, command, args)?)
         }
         Command::Mods => {
             let host = cli.open_host()?;
@@ -246,15 +287,75 @@ fn main() -> Result<()> {
         }
         Command::Check => {
             let host = cli.open_host()?;
-            let ok: Vec<&str> = host.mods().map(|m| m.manifest.id.as_str()).collect();
+            let book = cli.book_path()?;
+            let mut ok = Vec::new();
+            let mut pages = serde_json::Map::new();
+            for m in host.mods() {
+                let id = m.manifest.id.clone();
+                let mut problems = nestegg_mods::check_page_scripts(m);
+                problems.extend(
+                    nestegg_server::page_errors::current(&book, &id, &m.dir)
+                        .into_iter()
+                        .rev()
+                        .take(5)
+                        .map(|e| format!("in the app: {}", e.message)),
+                );
+                if problems.is_empty() {
+                    ok.push(id);
+                } else {
+                    pages.insert(id, json!(problems));
+                }
+            }
             let layout = nestegg_server::check_layout(&cli.config_dir()?).err();
-            print(&json!({ "ok": ok, "failed": host.problems, "layout_error": layout }))?;
-            if !host.problems.is_empty() || layout.is_some() {
+            print(&json!({
+                "ok": ok,
+                "failed": host.problems,
+                "page_errors": pages,
+                "layout_error": layout,
+            }))?;
+            if !host.problems.is_empty() || !pages.is_empty() || layout.is_some() {
                 std::process::exit(1);
             }
             Ok(())
         }
+        Command::Guide => {
+            let host = cli.open_host()?;
+            let (book, config_dir) = (cli.book_path()?, cli.config_dir()?);
+            let port = std::env::var("NESTEGG_PORT")
+                .ok()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(7420);
+            let text = nestegg_server::guide(
+                &host,
+                &nestegg_server::GuidePaths { book: &book, config_dir: &config_dir, port },
+            );
+            nestegg_server::write_agent_files(&config_dir, &text)
+                .with_context(|| format!("writing AGENTS.md in {}", config_dir.display()))?;
+            print!("{text}");
+            Ok(())
+        }
+        Command::Skill { command: SkillCommand::Show } => {
+            print!("{SKILL}");
+            Ok(())
+        }
+        Command::Skill { command: SkillCommand::Install { dirs } } => {
+            let dirs = if dirs.is_empty() { default_skill_dirs()? } else { dirs.clone() };
+            let mut installed = Vec::new();
+            for dir in dirs {
+                let dir = dir.join("nestegg");
+                std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+                let file = dir.join("SKILL.md");
+                std::fs::write(&file, SKILL).with_context(|| format!("writing {}", file.display()))?;
+                installed.push(file);
+            }
+            print(&json!({ "installed": installed }))
+        }
         Command::Serve { port } => {
+            if !skill_installed() {
+                eprintln!(
+                    "tip: run `nestegg skill install` so Claude or Codex can change Nestegg for you"
+                );
+            }
             let cfg = nestegg_server::Config {
                 book: cli.book_path()?,
                 config_dir: cli.config_dir()?,

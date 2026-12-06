@@ -74,6 +74,10 @@ pub struct Outcome<T> {
     pub result: T,
     /// Whether anything was saved, by the request or by mods reacting to it.
     pub changed: bool,
+    /// A dry run: the request and mods' reactions ran, then were rolled back.
+    /// Change ids in the result do not exist.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
     /// Errors from mods reacting to events. The request itself succeeded.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mod_errors: Vec<ModProblem>,
@@ -156,9 +160,10 @@ impl Host {
         names.dedup();
 
         let mut book = self.shared.book.borrow_mut();
-        // Drop interface views from earlier runs; they are rebuilt below.
+        // Drop interface views nothing provides or uses any more; the rest
+        // are rebuilt below.
         for v in book.published_views()? {
-            if v.starts_with("i_") {
+            if v.strip_prefix("i_").is_some_and(|iface| !names.iter().any(|n| n == iface)) {
                 book.drop_view(&v)?;
             }
         }
@@ -403,26 +408,38 @@ impl Host {
 
     /// Apply an action, then let mods react to what happened. Everything
     /// done in one request shares a group, so it undoes together.
-    pub fn apply(&mut self, mut ctx: Ctx, action: Action) -> Result<Outcome<Applied>> {
-        if ctx.group_id.is_none() {
-            ctx.group_id = Some(new_group());
-        }
-        self.begin(&ctx);
-        let applied = if ctx.dry_run {
-            self.shared.book.borrow_mut().apply(&ctx, action)?
-        } else {
-            self.shared.apply(&ctx, action)?
-        };
-        Ok(self.finish(applied))
+    pub fn apply(&mut self, ctx: Ctx, action: Action) -> Result<Outcome<Applied>> {
+        self.request(ctx, |h, ctx| Ok(h.shared.apply(ctx, action)?))
     }
 
     /// Run a mod command, e.g. the review queue's `approve`.
     pub fn command(&mut self, ctx: Ctx, mod_id: &str, command: &str, args: Value) -> Result<Outcome<Value>> {
-        let ctx = with_group(ctx);
+        self.request(ctx, |h, _| {
+            let i = h.find(mod_id)?;
+            h.call(i, "command", json!({ "command": command, "args": args }))
+        })
+    }
+
+    /// Run one request: give it a group, deliver the events it causes, and for
+    /// a dry run, roll back everything at the end, mods' reactions included.
+    fn request<T>(&mut self, ctx: Ctx, f: impl FnOnce(&mut Self, &Ctx) -> Result<T>) -> Result<Outcome<T>> {
+        let mut ctx = with_group(ctx);
+        let preview = std::mem::take(&mut ctx.dry_run);
+        if preview {
+            self.shared.book.borrow_mut().begin_preview()?;
+        }
         self.begin(&ctx);
-        let i = self.find(mod_id)?;
-        let r = self.call(i, "command", json!({ "command": command, "args": args }))?;
-        Ok(self.finish(r))
+        let out = f(self, &ctx).map(|r| self.finish(r));
+        if preview {
+            *self.shared.group.borrow_mut() = None;
+            self.shared.book.borrow_mut().end_preview()?;
+        }
+        let mut out = out?;
+        if preview {
+            out.dry_run = true;
+            out.changed = false;
+        }
+        Ok(out)
     }
 
     /// Parse a file with a parser mod and import the rows into an account.
@@ -435,31 +452,26 @@ impl Host {
         text: &str,
         mut options: Value,
     ) -> Result<Outcome<Applied>> {
-        let ctx = with_group(ctx);
-        self.begin(&ctx);
-        let i = self.find(parser)?;
-        if !self.mods[i].manifest.kinds.iter().any(|k| k == "parser") {
-            return Err(Error::Mod(format!("'{parser}' is not a parser mod")));
-        }
-        if let Some(o) = options.as_object_mut() {
-            o.insert("account_id".into(), json!(account_id));
-            o.insert("file_name".into(), json!(file_name));
-        }
-        let rows = self.call(i, "parse", json!({ "text": text, "options": options }))?;
-        let rows: Vec<ImportRow> = serde_json::from_value(rows)
-            .map_err(|e| Error::Mod(format!("{parser}: parse() returned bad rows: {e}")))?;
-        let action = Action::ImportRows {
-            account_id,
-            file_name: file_name.to_string(),
-            parser: parser.to_string(),
-            rows,
-        };
-        let applied = if ctx.dry_run {
-            self.shared.book.borrow_mut().apply(&ctx, action)?
-        } else {
-            self.shared.apply(&ctx, action)?
-        };
-        Ok(self.finish(applied))
+        self.request(ctx, |h, ctx| {
+            let i = h.find(parser)?;
+            if !h.mods[i].manifest.kinds.iter().any(|k| k == "parser") {
+                return Err(Error::Mod(format!("'{parser}' is not a parser mod")));
+            }
+            if let Some(o) = options.as_object_mut() {
+                o.insert("account_id".into(), json!(account_id));
+                o.insert("file_name".into(), json!(file_name));
+            }
+            let rows = h.call(i, "parse", json!({ "text": text, "options": options }))?;
+            let rows: Vec<ImportRow> = serde_json::from_value(rows)
+                .map_err(|e| Error::Mod(format!("{parser}: parse() returned bad rows: {e}")))?;
+            let action = Action::ImportRows {
+                account_id,
+                file_name: file_name.to_string(),
+                parser: parser.to_string(),
+                rows,
+            };
+            Ok(h.shared.apply(ctx, action)?)
+        })
     }
 
     /// A read-only query on behalf of a mod (e.g. its UI): views only.
@@ -486,6 +498,20 @@ impl Host {
                 "mod '{mod_id}' has no permission for '{action}'; add it to permissions.actions in manifest.json"
             )))
         }
+    }
+
+    /// Names of the commands a mod defines on `mod.commands`.
+    pub fn commands(&self, mod_id: &str) -> Vec<String> {
+        let Some(i) = self.mods.iter().position(|m| m.manifest.id == mod_id) else {
+            return Vec::new();
+        };
+        if self.mods[i].js.is_none() {
+            return Vec::new();
+        }
+        self.call(i, "commands", json!({}))
+            .ok()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default()
     }
 
     pub fn get(&self, mod_id: &str) -> Option<&LoadedMod> {
@@ -533,6 +559,7 @@ impl Host {
         Outcome {
             result,
             changed: self.shared.writes.get() != self.writes_at_begin,
+            dry_run: false,
             mod_errors,
             logs: std::mem::take(&mut *self.shared.logs.borrow_mut()),
         }
@@ -614,6 +641,76 @@ fn eval(ctx: &rquickjs::Ctx<'_>, source: &str, name: &str) -> Result<()> {
             Err(Error::Mod(format!("{name}: {}", exception_message(ctx))))
         }
         Err(e) => Err(Error::Mod(format!("{name}: {e}"))),
+    }
+}
+
+/// Syntax-check the scripts of a mod's page (every `.js` file in its folder
+/// other than its `main.js`). Returns "file: error" for each that fails to
+/// compile. Nothing is run.
+pub fn check_page_scripts(m: &LoadedMod) -> Vec<String> {
+    if m.manifest.ui.is_none() {
+        return Vec::new();
+    }
+    let entry = m.dir.join(m.manifest.entry.as_deref().unwrap_or("main.js"));
+    let mut files = Vec::new();
+    collect_js(&m.dir, &mut files);
+    files.retain(|f| *f != entry);
+    files.sort();
+    let (Ok(runtime), mut problems) = (Runtime::new(), Vec::new()) else {
+        return Vec::new();
+    };
+    let Ok(context) = Context::full(&runtime) else {
+        return Vec::new();
+    };
+    for file in files {
+        let name = file.strip_prefix(&m.dir).unwrap_or(&file).display().to_string();
+        let Ok(source) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        context.with(|ctx| {
+            // Compile as a classic script (wrapped in a function so nothing
+            // runs), then as a module for files using import/export.
+            let _ = ctx.globals().set("__src", source.as_str());
+            let script = ctx.eval::<(), _>("new Function(__src)");
+            if script.is_ok() {
+                return;
+            }
+            let message = exception_message(&ctx);
+            if rquickjs::Module::declare(ctx.clone(), name.as_str(), source.as_str()).is_ok() {
+                return;
+            }
+            // Imports are loaded after the module parsed, and there is no
+            // loader here, so failing to load one means the syntax is fine.
+            if exception_message(&ctx).starts_with("could not load module") {
+                return;
+            }
+            problems.push(format!("{name}{}: {}", script_line(&message), message.lines().next().unwrap_or("syntax error")));
+        });
+    }
+    problems
+}
+
+/// ":<line>" from a QuickJS stack like "at <input>:110:2", corrected for the
+/// two lines `new Function` adds before the body.
+fn script_line(message: &str) -> String {
+    message
+        .split("<input>:")
+        .nth(1)
+        .and_then(|rest| rest.split(':').next())
+        .and_then(|n| n.parse::<i64>().ok())
+        .map(|n| format!(":{}", (n - 2).max(1)))
+        .unwrap_or_default()
+}
+
+fn collect_js(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect_js(&p, out);
+        } else if p.extension().is_some_and(|x| x == "js") {
+            out.push(p);
+        }
     }
 }
 

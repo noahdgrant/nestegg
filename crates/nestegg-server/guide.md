@@ -1,0 +1,170 @@
+# Nestegg guide
+
+The `nestegg` command generated this guide from this install. Run `nestegg guide` for the current version.
+
+Nestegg is a household finance app. A small core keeps the book (accounts, transactions, an undo log). Mods do everything else: the CSV parser, the category classifier, the import review queue and every page of the UI. Users customize Nestegg by asking you to change mods and layouts.
+
+## Paths
+
+{{paths}}
+
+## Rules
+
+- Change the book only through `nestegg` commands. Opening the book file with sqlite3 or any other tool bypasses validation and the undo log.
+- Amounts are integer cents. `-8743` is $87.43 out.
+- Give every user request one group id and pass `--actor agent --group <id>` to each command that changes data. These flags are optional and go anywhere on the command line. `nestegg undo --undo-group <id>` then reverts the whole request, including what mods did in reaction.
+- `--dry-run` on `action`, `import` and `run` runs the request, and what mods do in reaction, then rolls it all back and prints what would have happened. Use it before bulk changes and show the user.
+- File changes (mods, layouts) are not in the undo log. Tell the user which files you created or changed, so they can ask you to revert them.
+- After editing anything under the config folder, run `nestegg check`. It loads every mod and the layout, syntax-checks page scripts, lists errors pages hit in the app since their files last changed, and exits non-zero on any problem. It can't see how a page looks: ask the user to open it. The running app reloads mods and layouts by itself.
+- Default mods are copied into the config folder once and never overwritten, so editing them in place is safe and lasting.
+- Money out of a bank account is negative in `v_transactions.amount_cents` (the bank account's side) and positive on expense accounts in `v_postings`. Uncategorized transactions sit in the expense account with `system_key = 'uncategorized'` in `v_accounts`.
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `nestegg guide` | This guide. |
+| `nestegg query "<SQL>"` | Read-only SQL over the views below. |
+| `nestegg balances` | Balance of every account. |
+| `nestegg action <name> '<json>' [--dry-run]` | Apply a core action (below). Pass `-` as the JSON to read stdin. |
+| `nestegg import <file> --account <id> [--mapping '<json>'] [--parser <mod>] [--dry-run]` | Import a bank CSV. The mapping is needed only on an account's first import. |
+| `nestegg run <mod> <command> '<json>' [--dry-run]` | Run a mod's command (listed under each mod below). |
+| `nestegg log [--limit N]` | Recent changes, newest first, with group ids. |
+| `nestegg undo [--change <id> \| --undo-group <id>]` | Undo the last change's group, one change, or a group. |
+| `nestegg mods` / `nestegg check` | List mods / check mods and layout load. |
+| `nestegg serve` | Start the app at http://127.0.0.1:7420/. |
+
+## Actions
+
+The only way to change a book. Mods may call the actions listed in their manifest's `permissions.actions`.
+
+{{actions}}
+
+## Views
+
+What `nestegg query` and mods can read. `v_*` views come from the core. Other views come from mods, named `<mod id with _>_<name>`. `i_<interface>` views combine every mod that provides an interface, with a `source` column naming the mod.
+
+{{views}}
+
+## Installed mods
+
+Read a mod's `main.js` for what its commands take and return.
+
+{{mods}}
+
+## Writing a mod
+
+A mod is a folder in the config folder's `mods/`, holding `manifest.json`, and `main.js` for logic and/or an HTML page for UI. Start from the installed mod most like what you need; copying a mod folder and changing its `id` is the fastest way to start.
+
+```json
+{
+  "id": "spending-chart",
+  "name": "Spending chart",
+  "version": "0.1.0",
+  "description": "Monthly spending by category.",
+  "kinds": ["view"],
+  "ui": "index.html",
+  "permissions": { "actions": [] },
+  "events": [],
+  "views": {},
+  "provides": {},
+  "uses": {}
+}
+```
+
+- `id`: lowercase letters, digits and `-`; must match nothing else installed.
+- `kinds`: any of `parser`, `classifier`, `job`, `command`, `view`. Descriptive; the fields below decide what a mod can do.
+- `entry`: the logic file, default `main.js` when present. `ui`: the page placed in layouts.
+- `permissions.actions`: core actions the mod may call. Calls to anything else fail.
+- `events`: any of `transaction.imported` (`{transaction_ids, account_id, batch_id}`), `transaction.changed` (`{transaction_id, kind}`, kind `created`, `updated` or `deleted`), `import.completed` (`{batch_id, account_id, created, skipped}`).
+- `views`: `{"name": "SELECT ... FROM mod_data WHERE mod_id = '<id>' ..."}`. Publishes the mod's documents as a view others can read. `mod_data` columns: `mod_id, collection, key, value_json`.
+- `provides`: `{"<interface>": "<one of this mod's view names>"}`. `uses`: `{"<interface>": ["column", ...]}`. Lets mods cooperate without naming each other, e.g. `suggestions`.
+
+`main.js` runs in a sandbox with no files, network or timers, 64 MB of memory and 5 seconds per call. It sets functions on `mod` and calls `nestegg`:
+
+| | |
+| --- | --- |
+| `mod.parse(text, options)` | Parser: return rows `{date, amount_cents, payee, memo?, bank_id?}`. |
+| `mod.onEvent(name, payload)` | Called for each event listed in `events`. |
+| `mod.commands.<name> = (args) => result` | Run with `nestegg run <mod> <name> '<json>'` or `nestegg.command` from the mod's page. |
+| `nestegg.query(sql)` | Rows from views only. Tables are refused. |
+| `nestegg.action(name, args)` | A permitted core action. Returns its result. |
+| `nestegg.db.get/put/delete(collection, key[, value])`, `nestegg.db.list(collection)` | The mod's own JSON documents. Changes are undoable. |
+| `nestegg.log(...)` | Shown in command output under `logs`. |
+
+Everything a mod does during one request shares that request's group, so one undo reverts it.
+
+## Mod pages and the UI kit
+
+A mod with `"ui"` gets a page, shown in a sandboxed frame wherever a layout places it. Pages have no network access: load scripts, styles and images only from the mod's own folder or the kit. When a page needs a library (a chart library, say), download the file yourself and save it into the mod folder.
+
+```html
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/kit/kit.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script src="/kit/kit.js"></script>
+    <script src="chart.js"></script>
+  </body>
+</html>
+```
+
+In the page script, `await nestegg.ready`, then:
+
+| | |
+| --- | --- |
+| `nestegg.query(sql)` | Promise of rows. |
+| `nestegg.action(name, args)` | Permitted actions only, like `main.js`. |
+| `nestegg.command(name, args)` | This mod's own `main.js` commands. |
+| `nestegg.importFile({account_id, file_name, text, mapping?, parser?})` | Needs `import.rows` permission. |
+| `nestegg.state.get(key)`, `.set(key, value)`, `.on(key, fn)` | State shared by every region on the page, e.g. `account_id` set by the accounts sidebar. |
+| `nestegg.onData(fn)` | Called after any change to the book, including changes from the CLI. Re-query here. |
+| `nestegg.toast(message, kind?)` | `kind` `error` shows it in red. |
+| `nestegg.el(tag, props, ...children)` | Build HTML elements. Props: `class`, `text`, `value`, `on<event>` listeners (`onclick`); anything else, `style` included, becomes an attribute. |
+| `nestegg.svg(tag, props, ...children)` | The same for SVG elements, for charts. |
+| `nestegg.moneyText(cents)` | `"$1,234.56"` or `"−$12.00"`. |
+| `nestegg.money(cents)` | That text in a `<span class="amount">` (red when negative). |
+| `nestegg.parseMoney(text)` | `"12.34"`, `"-12"`, `"(5.00)"` to cents, or `null`. |
+| `nestegg.sqlNumber(v)` | A number safe to put in SQL; throws otherwise. |
+
+Uncaught errors in a page show as a message in the app and are listed by `nestegg check`.
+
+`kit.css` provides light and dark themes through CSS variables (`--bg`, `--surface`, `--text`, `--muted`, `--accent`, `--accent-soft`, `--border`, `--negative`) and classes `card`, `btn` (`primary`, `ghost`, `small`), `table.data` (`td.num` right-aligns), `amount` (`amount neg` in red), `muted`, `chip`, `stack`, `row`, `pad`, `empty`. Use the variables in your own styles so pages follow the theme.
+
+For charts, `--series-1` to `--series-8` are category colors that stay distinguishable for color-blind readers. Give categories slots in a fixed order (fold a 9th and beyond into "Other") and always add a legend or table, since some colors are low-contrast on the light background.
+
+## Layouts
+
+`layouts/main.json` in the config folder decides the pages in the app's top navigation and what each shows:
+
+```json
+{
+  "title": "Nestegg",
+  "pages": [
+    { "id": "accounts", "title": "Accounts", "columns": "280px 1fr",
+      "regions": [{ "mod": "accounts-sidebar" }, { "mod": "register" }] }
+  ]
+}
+```
+
+`columns` is a CSS grid-template-columns value; without it, regions share the width equally. Each region shows one mod's `ui` page. A layout that fails to load leaves the last good one showing, with the error at the top of the app.
+
+## Recipes
+
+- **A chart.** Make a mod with `kinds: ["view"]` and a `ui` page that queries a view and draws inline SVG with `nestegg.svg` and the `--series-*` colors. Add it to a page in the layout. Redraw in `nestegg.onData`. Spending by month and category:
+  `SELECT substr(date, 1, 7) AS month, account_name AS category, SUM(amount_cents) AS cents FROM v_postings WHERE account_kind = 'expense' GROUP BY 1, 2 ORDER BY 1, 2`
+- **Categorize transactions.** For imported transactions waiting for review, use `nestegg run import-review approve '{"items":[{"transaction_id":1,"category_id":3}, ...]}'`, which sets categories and clears them from the queue in one command. For anything else, `nestegg action transaction.set_category '{"id":..,"category_id":..}'`. Pass your group either way.
+- **A new classifier.** Make a mod that listens to `transaction.imported`, stores suggestions with `nestegg.db.put`, publishes them as a view and `provides` the `suggestions` interface with columns `transaction_id, category_id, category_name, confidence, reason`. The review queue picks the most confident suggestion across classifiers.
+- **Store settings or results.** Use `nestegg.db` in the mod and publish a view if other mods or pages need to read them.
+
+## Troubleshooting
+
+- A page shows an error card or an error message, or looks wrong: run `nestegg check` and fix what it reports.
+- A command returns `mod_errors`: the named mod threw; its message says where. `logs` holds `nestegg.log` output.
+- "has no permission for": add the action to the mod's `permissions.actions`.
+- "mods may only read ... views": query a `v_*`, published or `i_*` view instead of a table.
+- Something changed that shouldn't have: `nestegg log` shows recent changes and their groups; undo the group.

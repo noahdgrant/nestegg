@@ -30,5 +30,10 @@
       "reason"
     ]
   },
-  "ui": "view.html"
+  "ui": "view.html",
+  "commands": {
+    "list": "{} -> transactions waiting for review: transaction_id, date, payee, account_name, amount_cents, category_id, category_name, uncategorized, suggestion {category_id, category_name, confidence, reason, source} or null.",
+    "approve": "{transaction_id, category_id?} or {items: [{transaction_id, category_id?}, ...]} -> sets the category (default: the suggestion, or the current category when already categorized) and removes it from the queue.",
+    "approve_all": "{min_confidence?: 0.8} -> approves every uncategorized transaction whose suggestion is at least that confident. Does nothing before suggestions exist (the first import has none)."
+  }
 }

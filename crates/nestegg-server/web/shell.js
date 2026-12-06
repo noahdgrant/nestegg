@@ -137,6 +137,15 @@ window.addEventListener("hashchange", () => {
   renderPage();
 });
 
+// A page stuck in an error loop would bury everything else in toasts.
+const recentErrors = new Map();
+function toastOnce(message) {
+  const now = Date.now();
+  if (now - (recentErrors.get(message) || 0) < 10000) return;
+  recentErrors.set(message, now);
+  toast(message);
+}
+
 window.addEventListener("message", async (ev) => {
   const entry = frames.find((f) => f.frame.contentWindow === ev.source);
   const m = ev.data;
@@ -176,6 +185,13 @@ window.addEventListener("message", async (ev) => {
         saveState();
         broadcast({ type: "state", key: args.key, value: args.value });
         break;
+      case "error": {
+        const where = args.source ? ` (${args.source.split("/").pop()}:${args.line})` : "";
+        const message = `${args.message}${where}`;
+        toastOnce(`${entry.modId}: ${message}`);
+        await api(`${base}/error`, { message, source: args.source || "", line: args.line || 0 });
+        break;
+      }
       case "toast":
         toast(String(args.message), args.kind === "error" ? "error" : "info");
         break;
