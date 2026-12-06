@@ -242,6 +242,17 @@ impl Book {
         book_currency(&self.conn)
     }
 
+    /// True for a new book whose currency nobody has chosen yet: no
+    /// transactions, and no `book.set_currency`. The app asks on first run.
+    pub fn needs_currency(&self) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM transactions)
+                AND (SELECT value FROM book_settings WHERE key = 'currency_chosen') = '0'",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn uncategorized_id(&self) -> Result<i64> {
         uncategorized_id(&self.conn)
     }
@@ -619,6 +630,8 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
                 .collect::<rusqlite::Result<Vec<i64>>>()?;
             conn.execute("UPDATE accounts SET currency = ?1 WHERE currency = ?2", params![new, old])?;
             conn.execute("UPDATE book_settings SET value = ?1 WHERE key = 'currency'", [&new])?;
+            // Choosing stays chosen, even after an undo: the prompt is for new books.
+            conn.execute("UPDATE book_settings SET value = '1' WHERE key = 'currency_chosen'", [])?;
             Ok((
                 json!({ "currency": new }),
                 vec![Inverse::RestoreBookCurrency { currency: old, accounts }],

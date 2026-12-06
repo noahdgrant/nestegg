@@ -20,8 +20,9 @@ Working today (milestones 1 to 6):
 
 - Accounts and double-entry transactions; the core rejects postings that don't sum to zero.
 - Simple form (account, amount, category) or detailed postings; no category means Uncategorized.
-- Currencies: the book has one (`nestegg action book.set_currency '{"currency":"CAD"}'` while it's
-  empty), and any account can hold another. Amounts stay in the account's currency; each posting
+- Currencies: the book has one, which the app asks for the first time it opens a new book
+  (or `nestegg action book.set_currency '{"currency":"CAD"}'` before the first transaction),
+  and any account can hold another. Amounts stay in the account's currency; each posting
   in another currency also records its worth in the book's, and transactions balance on that.
   Rates come from transfers between currencies and `price.set`; reports and totals are in the
   book's currency.

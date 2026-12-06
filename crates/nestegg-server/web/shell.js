@@ -130,6 +130,84 @@ async function load() {
   renderBanner();
   renderNav();
   renderPage();
+  askForCurrency();
+}
+
+// First run: a new book starts in USD, so ask which currency it's kept in.
+// "Later" puts the question off until the next visit.
+const REGION_CURRENCY = {
+  US: "USD", CA: "CAD", GB: "GBP", AU: "AUD", NZ: "NZD", JP: "JPY", CH: "CHF", IN: "INR",
+  MX: "MXN", BR: "BRL", SE: "SEK", NO: "NOK", DK: "DKK", ZA: "ZAR", SG: "SGD", HK: "HKD",
+  CN: "CNY", KR: "KRW", PL: "PLN", CZ: "CZK", HU: "HUF", IL: "ILS", PH: "PHP",
+};
+const EURO = "AT BE CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK".split(" ");
+// `nestegg screenshot` opens the shell with ?nosetup so the question doesn't
+// cover the pages it captures.
+let askedForCurrency = new URLSearchParams(location.search).has("nosetup");
+
+function guessCurrency() {
+  try {
+    const region = new Intl.Locale(navigator.language).maximize().region;
+    return EURO.includes(region) ? "EUR" : REGION_CURRENCY[region] || "USD";
+  } catch {
+    return "USD";
+  }
+}
+
+function askForCurrency() {
+  const dialog = document.getElementById("setup");
+  if (askedForCurrency || !current.book?.needs_currency || dialog.open) return;
+  askedForCurrency = true;
+  const select = document.getElementById("setup-currency");
+  let codes = ["USD", "CAD", "EUR", "GBP", "AUD", "NZD", "JPY", "CHF"];
+  try {
+    codes = Intl.supportedValuesOf("currency");
+  } catch {
+    /* older browser: the short list */
+  }
+  let names = null;
+  try {
+    names = new Intl.DisplayNames([navigator.language], { type: "currency" });
+  } catch {
+    /* codes alone */
+  }
+  const guess = guessCurrency();
+  select.replaceChildren(
+    ...codes.map((code) => {
+      const name = names?.of(code);
+      const opt = new Option(name && name !== code ? `${code} — ${name}` : code, code);
+      opt.selected = code === guess;
+      return opt;
+    }),
+  );
+  dialog.showModal();
+}
+
+document.getElementById("setup-later").addEventListener("click", () => document.getElementById("setup").close());
+document.getElementById("setup-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const currency = document.getElementById("setup-currency").value;
+  try {
+    await api("/book/currency", { currency });
+    document.getElementById("setup").close();
+    toast(`Your book is in ${currency}`, "info");
+    await load(); // pages show money in the new currency
+  } catch (e) {
+    toast(e.message);
+  }
+});
+
+// Something else set the currency or recorded a transaction (say, a GnuCash
+// import from the command line): the question no longer applies.
+async function recheckCurrency() {
+  const dialog = document.getElementById("setup");
+  if (!dialog.open) return;
+  try {
+    const state = await api("/state");
+    if (!state.book?.needs_currency) dialog.close();
+  } catch {
+    /* keep asking */
+  }
 }
 
 window.addEventListener("hashchange", () => {
@@ -266,7 +344,10 @@ document.getElementById("undo").addEventListener("click", async () => {
 const events = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
 events.onmessage = (e) => {
   const m = JSON.parse(e.data);
-  if (m.type === "data") broadcast({ type: "data" });
+  if (m.type === "data") {
+    broadcast({ type: "data" });
+    recheckCurrency();
+  }
   if (m.type === "reload") load();
 };
 

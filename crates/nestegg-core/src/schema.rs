@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use crate::error::Result;
 
 /// Ordered migrations; index + 1 is the schema version stored in `user_version`.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
 
 /// Currencies. The book has one currency, which transactions balance in and
 /// reports use. An account can hold another currency: its postings' amounts
@@ -255,6 +255,13 @@ JOIN (
     JOIN accounts ya ON ya.id = y.account_id
     GROUP BY x.id
 ) o ON o.posting_id = p.id;
+"#;
+
+/// Whether someone has chosen the book's currency. A new book starts in USD
+/// but asks on first run; books that already have transactions keep theirs.
+const V5: &str = r#"
+INSERT INTO book_settings (key, value)
+SELECT 'currency_chosen', CASE WHEN EXISTS (SELECT 1 FROM transactions) THEN '1' ELSE '0' END;
 "#;
 
 pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {

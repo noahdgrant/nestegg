@@ -230,7 +230,8 @@ async fn capture(
                 value: scheme.into(),
             }])
             .await?;
-            page.goto(format!("http://127.0.0.1:{port}/#{page_id}")).await?;
+            // ?nosetup: the first-run currency question would cover new books.
+            page.goto(format!("http://127.0.0.1:{port}/?nosetup#{page_id}")).await?;
             page.wait_for_navigation().await?;
             tokio::time::sleep(opts.wait).await;
             let first_theme = out.files.is_empty();

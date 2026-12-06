@@ -168,6 +168,7 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
         .route("/state", get(api_state))
         .route("/events", get(api_events))
         .route("/undo", post(api_undo))
+        .route("/book/currency", post(api_book_currency))
         .route("/mod/{id}/query", post(api_query))
         .route("/mod/{id}/action", post(api_action))
         .route("/mod/{id}/command", post(api_command))
@@ -435,7 +436,7 @@ fn bad(e: impl ToString) -> ApiError {
 type ApiResult = Result<Json<Value>, ApiError>;
 
 async fn api_state(State(s): State<AppState>) -> ApiResult {
-    let (views, problems) = s
+    let (views, problems, book) = s
         .host
         .run(|h| {
             let views: Vec<Value> = h
@@ -446,7 +447,12 @@ async fn api_state(State(s): State<AppState>) -> ApiResult {
                     })
                 })
                 .collect();
-            (views, json!(h.problems))
+            let book = h.book();
+            let book = json!({
+                "currency": book.currency().ok(),
+                "needs_currency": book.needs_currency().unwrap_or(false),
+            });
+            (views, json!(h.problems), book)
         })
         .await;
     let layout = s.layout.lock().unwrap();
@@ -455,7 +461,29 @@ async fn api_state(State(s): State<AppState>) -> ApiResult {
         "layout_error": layout.error,
         "views": views,
         "problems": problems,
+        "book": book,
     })))
+}
+
+#[derive(Deserialize)]
+struct CurrencyBody {
+    currency: String,
+}
+
+/// The first-run prompt: the person sets the book's currency themselves, so
+/// it goes through as the user rather than a mod.
+async fn api_book_currency(State(s): State<AppState>, Json(b): Json<CurrencyBody>) -> ApiResult {
+    let out = s
+        .host
+        .run(move |h| {
+            h.book()
+                .apply(&Ctx::user(), Action::BookSetCurrency { currency: b.currency })
+                .map(|a| a.result)
+        })
+        .await
+        .map_err(bad)?;
+    s.notify("data");
+    Ok(Json(out))
 }
 
 async fn api_events(State(s): State<AppState>) -> impl IntoResponse {

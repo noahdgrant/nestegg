@@ -147,3 +147,23 @@ fn a_bank_file_for_a_usd_account_imports_at_the_days_rate() {
     let id = r["created"][0].as_i64().unwrap();
     assert_eq!(values(&b, id), [(-2500, -3500), (3500, 3500)], "Uncategorized gets the CAD worth");
 }
+
+#[test]
+fn a_new_book_needs_a_currency_until_one_is_chosen() {
+    let mut b = Book::open_in_memory().unwrap();
+    assert!(b.needs_currency().unwrap());
+    act(&mut b, json!({"action": "book.set_currency", "currency": "USD"}));
+    assert!(!b.needs_currency().unwrap(), "keeping USD is a choice too");
+    b.undo(&Ctx::user(), UndoTarget::Last).unwrap();
+    assert!(!b.needs_currency().unwrap(), "undo doesn't bring the prompt back");
+}
+
+#[test]
+fn a_book_with_transactions_doesnt_ask() {
+    let mut b = Book::open_in_memory().unwrap();
+    let chq = account(&mut b, "Chequing", "asset", None);
+    let food = account(&mut b, "Groceries", "expense", None);
+    act(&mut b, json!({"action": "transaction.create", "date": "2026-01-02", "payee": "Shop",
+        "postings": [{"account_id": chq, "amount_cents": -500}, {"account_id": food, "amount_cents": 500}]}));
+    assert!(!b.needs_currency().unwrap());
+}

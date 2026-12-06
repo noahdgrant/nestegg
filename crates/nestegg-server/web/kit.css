@@ -147,6 +147,16 @@ body.shell { background: var(--bg); height: 100vh; display: flex; flex-direction
 }
 .error-card { padding: 16px; overflow: auto; }
 .error-card pre { white-space: pre-wrap; font: 12px/1.5 var(--mono); color: var(--negative); }
+.setup {
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); color: var(--text);
+  padding: 20px 24px; width: min(460px, calc(100vw - 32px));
+}
+.setup::backdrop { background: rgb(0 0 0 / 0.35); }
+.setup h2 { margin: 0 0 8px; font-size: 18px; }
+.setup p { margin: 0 0 12px; }
+.setup label { display: flex; margin-bottom: 12px; }
+.setup .setup-actions { display: flex; justify-content: flex-end; gap: 8px; }
 #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
 .toast {
   padding: 10px 14px; border-radius: var(--radius); background: var(--text); color: var(--surface);
