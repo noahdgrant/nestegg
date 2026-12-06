@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use nestegg_core::{Action, Book, Ctx, UndoTarget};
-use nestegg_mods::{install_defaults, Host};
+use nestegg_mods::Host;
 use serde_json::{json, Value};
 
 /// Nestegg: household finances from a small core you customize with mods.
@@ -130,6 +130,16 @@ enum Command {
         #[arg(long, conflicts_with_all = ["state", "click"])]
         steps: Option<String>,
     },
+    /// Install default mods that are new in this version, update the ones
+    /// nobody edited, and add new default pages to the layout. Edited default
+    /// mods are kept and listed. This also runs whenever Nestegg starts,
+    /// unless settings.json has "auto_update_defaults": false.
+    Update {
+        /// Replace this edited or removed default mod with this version's,
+        /// backing up the old folder. Repeat for several.
+        #[arg(long, value_name = "MOD")]
+        force: Vec<String>,
+    },
     /// Print the guide for agents: paths, actions, views, installed mods, how
     /// to write mods and layouts. Also refreshes AGENTS.md in the config folder.
     Guide,
@@ -223,14 +233,13 @@ impl Cli {
         Book::open(&path).with_context(|| format!("opening book {}", path.display()))
     }
 
-    /// Open the book with mods loaded, installing default mods that are missing.
+    /// Open the book with mods loaded, installing or updating default mods
+    /// first (see `nestegg update`).
     fn open_host(&self) -> Result<Host> {
         let mods = self.mods_dir()?;
-        std::fs::create_dir_all(&mods).with_context(|| format!("creating {}", mods.display()))?;
-        for dir in install_defaults(&mods)? {
-            eprintln!("installed default mod {}", dir.display());
+        for line in nestegg_server::defaults::on_start(&self.config_dir()?)?.changes() {
+            eprintln!("{line}");
         }
-        nestegg_server::install_default_layout(&self.config_dir()?)?;
         let host = Host::load(self.open_book()?, &mods)?;
         for p in &host.problems {
             eprintln!("warning: mod '{}' did not load: {}", p.mod_id, p.message);
@@ -404,6 +413,14 @@ fn main() -> Result<()> {
             };
             let shot = tokio::runtime::Runtime::new()?.block_on(screenshot(cfg, opts))?;
             print(&shot)
+        }
+        Command::Update { force } => {
+            let report = nestegg_server::defaults::update(
+                &cli.config_dir()?,
+                nestegg_server::defaults::Mode::Update,
+                force,
+            )?;
+            print(&report)
         }
         Command::Guide => {
             let host = cli.open_host()?;

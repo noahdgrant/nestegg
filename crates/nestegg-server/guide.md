@@ -17,7 +17,7 @@ Nestegg is a household finance app. A small core keeps the book (accounts, trans
 - File changes (mods, layouts) are not in the undo log. Tell the user which files you created or changed, so they can ask you to revert them.
 - After editing anything under the config folder, run `nestegg check`. It loads every mod and the layout, syntax-checks page scripts, lists errors pages hit in the app since their files last changed, and exits non-zero on any problem. The running app reloads mods and layouts by itself.
 - `nestegg check` can't see how a page looks; `nestegg screenshot <page>` can. Look at every page you create or change, in both themes, before you report back.
-- Default mods are copied into the config folder once and never overwritten, so editing them in place is safe and lasting.
+- Default mods are copied into the config folder, and when Nestegg starts it updates the ones nobody edited to its newest version and adds new default pages to the layout. Editing a default mod in place is safe and lasting: an edited mod is never overwritten, but it stops getting Nestegg's updates. `nestegg update` lists the default mods it kept and why. Replace one with Nestegg's version only when the user asks: `nestegg update --force <mod>` backs up their copy first. A default mod or page someone removed stays removed. `"auto_update_defaults": false` in `settings.json` in the config folder turns off the updates at startup.
 - Money out of a bank account is negative in `v_transactions.amount_cents` (the bank account's side) and positive on expense accounts in `v_postings`. Uncategorized transactions sit in the expense account with `system_key = 'uncategorized'` in `v_accounts`.
 
 ## Commands
@@ -34,6 +34,7 @@ Nestegg is a household finance app. A small core keeps the book (accounts, trans
 | `nestegg undo [--change <id> \| --undo-group <id>]` | Undo the last change's group, one change, or a group. |
 | `nestegg mods` / `nestegg check` | List mods / check mods and layout load. |
 | `nestegg screenshot [page] [--theme light\|dark\|both] [--width 1280 --height 800] [--state k=v] [--click TEXT] [--steps '<json>']` | Render a layout page in a headless Chrome, Chromium or Edge and save PNGs (paths in the output), with any script errors and any region whose content doesn't fit its frame. The app need not be running. Use `--width 390 --height 844` for a phone. Steps: see Screenshots below. |
+| `nestegg update [--force <mod>]` | Install new default mods, update default mods nobody edited, add new default pages, and list the edited default mods it kept. Also runs when Nestegg starts. |
 | `nestegg serve` | Start the app at http://127.0.0.1:7420/. |
 
 ## Actions

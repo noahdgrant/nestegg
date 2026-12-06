@@ -69,7 +69,11 @@ cargo run -q -- serve          # http://127.0.0.1:7420/
 
 The book lives at `~/.local/share/nestegg/book.sqlite` and mods and layouts in `~/.config/nestegg`
 (override with `NESTEGG_BOOK` and `NESTEGG_CONFIG`). Default mods and the default layout are copied
-there on first run and never overwritten.
+there on first run. On each start Nestegg updates the default mods nobody edited and adds new
+default pages to the layout; edited mods are kept, and `nestegg update` lists them (`--force <mod>`
+replaces one after backing it up). `.nestegg-defaults.json` records what was installed, so a
+default mod or page you removed stays removed. Turn the startup update off with
+`{"auto_update_defaults": false}` in `~/.config/nestegg/settings.json`.
 
 ## Try it from the command line
 

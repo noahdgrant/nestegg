@@ -26,7 +26,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use nestegg_core::{Action, Book, Ctx, UndoTarget};
-use nestegg_mods::{install_defaults, Host};
+use nestegg_mods::Host;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, oneshot};
@@ -36,6 +36,7 @@ use tokio_stream::StreamExt as _;
 /// Check `layouts/main.json` in a config folder: Ok, or what is wrong.
 /// A missing layout is fine; the default is used.
 mod guide;
+pub mod defaults;
 pub mod screenshot;
 pub mod page_errors;
 pub use guide::{guide, write_agent_files, GuidePaths};
@@ -131,10 +132,9 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
     let mods_dir = cfg.config_dir.join("mods");
     std::fs::create_dir_all(&mods_dir)
         .with_context(|| format!("creating {}", mods_dir.display()))?;
-    for dir in install_defaults(&mods_dir)? {
-        eprintln!("installed default mod {}", dir.display());
+    for line in defaults::on_start(&cfg.config_dir)?.changes() {
+        eprintln!("{line}");
     }
-    layout::install_default(&cfg.config_dir)?;
     if let Some(dir) = cfg.book.parent()
         && !dir.as_os_str().is_empty()
     {
@@ -250,7 +250,7 @@ fn watch_config(state: AppState) -> Result<notify::RecommendedWatcher> {
         if let Ok(ev) = res
             && !matches!(ev.kind, notify::EventKind::Access(_))
             && !ev.paths.iter().all(|p| {
-                p.file_name().is_some_and(|n| guide::GENERATED.iter().any(|g| n == *g))
+                p.file_name().is_some_and(|n| n == defaults::RECORD || guide::GENERATED.iter().any(|g| n == *g))
             })
         {
             let _ = tx.send(());
