@@ -179,3 +179,10 @@ provides `suggestions` and the review queue uses it, so another classifier can b
 - `crates/nestegg-cli`: the `nestegg` binary (CLI and `serve`; MCP later)
 - `skills/nestegg`: the agent skill
 - `plugins/`, `layouts/`: defaults, copied into the config folder when missing
+
+## Contributing
+
+CI runs `cargo fmt --check`, `cargo clippy -- -D warnings` and the tests on every push and pull request.
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`,
+`docs:`, `ci:` ...): release-please reads them to open a release pull request with the next version
+and changelog, and merging that pull request tags the release.
