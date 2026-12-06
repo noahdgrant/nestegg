@@ -93,7 +93,7 @@ function suggestFor(ids) {
   }
 }
 
-mod.onEvent = (name, payload) => {
+plugin.onEvent = (name, payload) => {
   if (name === "transaction.imported") {
     suggestFor(payload.transaction_ids);
     return;

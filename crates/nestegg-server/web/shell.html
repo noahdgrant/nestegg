@@ -12,6 +12,7 @@
       <span class="brand" id="brand">Nestegg</span>
       <nav id="nav" aria-label="Pages"></nav>
       <span class="spacer"></span>
+      <button id="plugins-open" class="btn ghost" title="See installed plugins and turn them on or off">Plugins</button>
       <button id="undo" class="btn ghost" title="Undo the last change">Undo</button>
     </header>
     <div id="banner" class="banner" hidden></div>
@@ -30,6 +31,17 @@
           <button type="submit" class="btn primary" id="setup-save">Use this currency</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="plugins-pane" class="pane" aria-labelledby="plugins-title">
+      <div class="pane-body">
+      <header class="pane-head">
+        <h2 id="plugins-title">Plugins</h2>
+        <button type="button" class="btn ghost" id="plugins-close" aria-label="Close">Close</button>
+      </header>
+      <p class="muted">Plugins make Nestegg's pages, importers and automatic sorting. A plugin
+        that's off doesn't run or show its page; its files and data are kept.</p>
+      <ul id="plugins-list" class="plugin-list"></ul>
+      </div>
     </dialog>
     <div id="toasts" aria-live="polite"></div>
     <script src="/shell.js"></script>

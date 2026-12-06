@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use nestegg_core::{Action, Book, Ctx, UndoTarget};
-use nestegg_mods::Host;
+use nestegg_plugins::Host;
 use serde_json::{json, Value};
 
-/// Nestegg: household finances from a small core you customize with mods.
+/// Nestegg: household finances from a small core you customize with plugins.
 ///
 /// Output is JSON so people, scripts and agents can all use it.
 #[derive(Parser)]
@@ -17,11 +17,11 @@ struct Cli {
     #[arg(long, global = true, env = "NESTEGG_BOOK")]
     book: Option<PathBuf>,
 
-    /// Config folder holding mods/. Defaults to ~/.config/nestegg.
+    /// Config folder holding plugins/. Defaults to ~/.config/nestegg.
     #[arg(long, global = true, env = "NESTEGG_CONFIG")]
     config: Option<PathBuf>,
 
-    /// Who is making changes: user, agent or mod:<id>.
+    /// Who is making changes: user, agent or plugin:<id>.
     #[arg(long, global = true, default_value = "user", env = "NESTEGG_ACTOR")]
     actor: String,
 
@@ -35,6 +35,14 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum PluginsCmd {
+    /// Turn a plugin on.
+    On { id: String },
+    /// Turn a plugin off. Its files and data are kept.
+    Off { id: String },
+}
+
+#[derive(Subcommand)]
 enum Command {
     /// Apply an action, e.g.
     /// `nestegg action account.create '{"name":"Chequing","kind":"asset"}'`.
@@ -45,13 +53,13 @@ enum Command {
         /// Action arguments as a JSON object.
         #[arg(default_value = "{}")]
         args: String,
-        /// Show the result, and what mods would do in reaction, without saving.
+        /// Show the result, and what plugins would do in reaction, without saving.
         #[arg(long)]
         dry_run: bool,
     },
     /// List the available action names.
     Actions,
-    /// Import a bank file into an account using a parser mod.
+    /// Import a bank file into an account using a parser plugin.
     Import {
         file: PathBuf,
         /// Account id to import into.
@@ -67,25 +75,29 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Run a mod command, e.g. `nestegg run import-review list`.
+    /// Run a plugin command, e.g. `nestegg run import-review list`.
     Run {
-        mod_id: String,
+        plugin_id: String,
         command: String,
         /// Arguments as a JSON object.
         #[arg(default_value = "{}")]
         args: String,
-        /// Show the result, and what mods would do in reaction, without saving.
+        /// Show the result, and what plugins would do in reaction, without saving.
         #[arg(long)]
         dry_run: bool,
     },
-    /// List installed mods and any that failed to load.
-    Mods,
+    /// List installed plugins (on, off, or failed to load), or turn one on
+    /// or off. A plugin that's off doesn't run, react to events or show a page.
+    Plugins {
+        #[command(subcommand)]
+        action: Option<PluginsCmd>,
+    },
     /// Start the app in your browser at http://127.0.0.1:PORT/.
     Serve {
         #[arg(long, default_value_t = 7420, env = "NESTEGG_PORT")]
         port: u16,
     },
-    /// Check every mod loads; exits non-zero if any fails.
+    /// Check every plugin loads; exits non-zero if any fails.
     Check,
     /// Run a read-only SQL query over the v_* views.
     Query { sql: String },
@@ -140,18 +152,18 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Install default mods that are new in this version, update the ones
+    /// Install default plugins that are new in this version, update the ones
     /// nobody edited, and add new default pages to the layout. Edited default
-    /// mods are kept and listed. This also runs whenever Nestegg starts,
+    /// plugins are kept and listed. This also runs whenever Nestegg starts,
     /// unless settings.json has "auto_update_defaults": false.
     Update {
-        /// Replace this edited or removed default mod with this version's,
+        /// Replace this edited or removed default plugin with this version's,
         /// backing up the old folder. Repeat for several.
-        #[arg(long, value_name = "MOD")]
+        #[arg(long, value_name = "PLUGIN")]
         force: Vec<String>,
     },
-    /// Print the guide for agents: paths, actions, views, installed mods, how
-    /// to write mods and layouts. Also refreshes AGENTS.md in the config folder.
+    /// Print the guide for agents: paths, actions, views, installed plugins, how
+    /// to write plugins and layouts. Also refreshes AGENTS.md in the config folder.
     Guide,
     /// The agent skill that teaches Claude, Codex and similar agents to use
     /// Nestegg from any folder.
@@ -221,8 +233,8 @@ impl Cli {
         })
     }
 
-    fn mods_dir(&self) -> Result<PathBuf> {
-        Ok(self.config_dir()?.join("mods"))
+    fn plugins_dir(&self) -> Result<PathBuf> {
+        Ok(self.config_dir()?.join("plugins"))
     }
 
     fn ctx(&self, dry_run: bool) -> Ctx {
@@ -243,16 +255,17 @@ impl Cli {
         Book::open(&path).with_context(|| format!("opening book {}", path.display()))
     }
 
-    /// Open the book with mods loaded, installing or updating default mods
+    /// Open the book with plugins loaded, installing or updating default plugins
     /// first (see `nestegg update`).
     fn open_host(&self) -> Result<Host> {
-        let mods = self.mods_dir()?;
+        let plugins = self.plugins_dir()?;
         for line in nestegg_server::defaults::on_start(&self.config_dir()?)?.changes() {
             eprintln!("{line}");
         }
-        let host = Host::load(self.open_book()?, &mods)?;
+        let off = nestegg_server::settings::disabled_plugins(&self.config_dir()?)?;
+        let host = Host::load(self.open_book()?, &plugins, &off)?;
         for p in &host.problems {
-            eprintln!("warning: mod '{}' did not load: {}", p.mod_id, p.message);
+            eprintln!("warning: plugin '{}' did not load: {}", p.plugin_id, p.message);
         }
         Ok(host)
     }
@@ -316,41 +329,35 @@ fn main() -> Result<()> {
             print(&host.import_file(cli.ctx(*dry_run), *account, parser, &name, &text, options)?)
         }
         Command::Run {
-            mod_id,
+            plugin_id,
             command,
             args,
             dry_run,
         } => {
             let args = json_object(args, "ARGS")?;
-            print(&cli.open_host()?.command(cli.ctx(*dry_run), mod_id, command, args)?)
+            print(&cli.open_host()?.command(cli.ctx(*dry_run), plugin_id, command, args)?)
         }
-        Command::Mods => {
+        Command::Plugins { action } => {
+            let config = cli.config_dir()?;
+            if let Some(PluginsCmd::On { id } | PluginsCmd::Off { id }) = &action {
+                let on = matches!(action, Some(PluginsCmd::On { .. }));
+                if !cli.plugins_dir()?.join(id).join("manifest.json").is_file() {
+                    bail!("no plugin '{id}' in {}", cli.plugins_dir()?.display());
+                }
+                let changed = nestegg_server::settings::set_plugin_enabled(&config, id, on)?;
+                return print(&json!({ "id": id, "on": on, "changed": changed }));
+            }
             let host = cli.open_host()?;
-            let mods: Vec<Value> = host
-                .mods()
-                .map(|m| {
-                    json!({
-                        "id": m.manifest.id,
-                        "name": m.manifest.name,
-                        "version": m.manifest.version,
-                        "kinds": m.manifest.kinds,
-                        "events": m.manifest.events,
-                        "actions": m.manifest.permissions.actions,
-                        "views": m.manifest.views.keys().map(|v| m.manifest.view_name(v)).collect::<Vec<_>>(),
-                        "dir": m.dir,
-                    })
-                })
-                .collect();
-            print(&json!({ "mods": mods, "failed": host.problems }))
+            print(&json!({ "plugins": nestegg_server::plugins::list(&host, &cli.plugins_dir()?) }))
         }
         Command::Check => {
             let host = cli.open_host()?;
             let book = cli.book_path()?;
             let mut ok = Vec::new();
             let mut pages = serde_json::Map::new();
-            for m in host.mods() {
+            for m in host.plugins() {
                 let id = m.manifest.id.clone();
-                let mut problems = nestegg_mods::check_page_scripts(m);
+                let mut problems = nestegg_plugins::check_page_scripts(m);
                 problems.extend(
                     nestegg_server::page_errors::current(&book, &id, &m.dir)
                         .into_iter()
@@ -405,7 +412,7 @@ fn main() -> Result<()> {
                 ThemeArg::Dark => vec![Theme::Dark],
                 ThemeArg::Both => vec![Theme::Light, Theme::Dark],
             };
-            // Mods and the layout must exist before the page can render.
+            // Plugins and the layout must exist before the page can render.
             drop(cli.open_host()?);
             let cfg = nestegg_server::Config {
                 book: cli.book_path()?,

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use nestegg_core::{Action, Book, Ctx, UndoTarget};
-use nestegg_mods::{install_defaults, Host};
+use nestegg_plugins::{install_defaults, Host};
 use serde_json::{json, Value};
 
 struct TempDir(PathBuf);
@@ -47,7 +47,7 @@ Date,Description,Amount
 fn setup(name: &str) -> (TempDir, Host, i64, i64, i64, i64) {
     let dir = TempDir::new(name);
     install_defaults(&dir.0).unwrap();
-    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0).unwrap();
+    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
     assert!(host.problems.is_empty(), "{:?}", host.problems);
     let chq = id(&act(&mut host, json!({"action": "account.create", "name": "Chequing", "kind": "asset"})));
     let food = id(&act(&mut host, json!({"action": "account.create", "name": "Groceries", "kind": "expense"})));
@@ -58,7 +58,7 @@ fn setup(name: &str) -> (TempDir, Host, i64, i64, i64, i64) {
 
 fn review(host: &mut Host, cmd: &str, args: Value) -> Value {
     let out = host.command(Ctx::user(), "import-review", cmd, args).unwrap();
-    assert!(out.mod_errors.is_empty(), "{:?}", out.mod_errors);
+    assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
     out.result
 }
 
@@ -71,7 +71,7 @@ fn import_classify_review_approve() {
     let out = host
         .import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
         .unwrap();
-    assert!(out.mod_errors.is_empty(), "{:?}", out.mod_errors);
+    assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
     assert_eq!(out.result.result["created"].as_array().unwrap().len(), 4);
 
     let list = review(&mut host, "list", json!({}));
@@ -90,7 +90,7 @@ fn import_classify_review_approve() {
     let out = host
         .import_file(Ctx::user(), chq, "generic-csv", "dec.csv", DEC, json!({}))
         .unwrap();
-    assert!(out.mod_errors.is_empty(), "{:?}", out.mod_errors);
+    assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
     assert_eq!(out.result.result["skipped"], 1);
 
     let list = review(&mut host, "list", json!({}));
@@ -122,7 +122,7 @@ fn import_classify_review_approve() {
 }
 
 #[test]
-fn undo_reverses_an_import_and_everything_mods_did_with_it() {
+fn undo_reverses_an_import_and_everything_plugins_did_with_it() {
     let (_d, mut host, chq, _, _, _) = setup("undo");
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
     host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
@@ -147,7 +147,7 @@ fn parser_explains_missing_mapping() {
     assert!(err.contains("Description"), "{err}");
 }
 
-fn write_mod(dir: &std::path::Path, id: &str, manifest: Value, js: &str) {
+fn write_plugin(dir: &std::path::Path, id: &str, manifest: Value, js: &str) {
     let d = dir.join(id);
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("manifest.json"), manifest.to_string()).unwrap();
@@ -157,24 +157,24 @@ fn write_mod(dir: &std::path::Path, id: &str, manifest: Value, js: &str) {
 #[test]
 fn sandbox_enforces_permissions_tables_and_time() {
     let dir = TempDir::new("sandbox");
-    write_mod(
+    write_plugin(
         &dir.0,
         "sneaky",
         json!({"id": "sneaky", "name": "Sneaky", "kinds": ["command"]}),
         r#"
-        mod.commands.write = () => nestegg.action("account.create", {name: "X", kind: "asset"});
-        mod.commands.raw = () => nestegg.query("SELECT * FROM accounts");
-        mod.commands.other = () => nestegg.query("SELECT * FROM mod_data");
-        mod.commands.view = () => nestegg.query("SELECT COUNT(*) AS n FROM v_accounts")[0].n;
-        mod.commands.spin = () => { for (;;) {} };
-        mod.commands.env = () => typeof require + typeof fetch + typeof process;
+        plugin.commands.write = () => nestegg.action("account.create", {name: "X", kind: "asset"});
+        plugin.commands.raw = () => nestegg.query("SELECT * FROM accounts");
+        plugin.commands.other = () => nestegg.query("SELECT * FROM plugin_data");
+        plugin.commands.view = () => nestegg.query("SELECT COUNT(*) AS n FROM v_accounts")[0].n;
+        plugin.commands.spin = () => { for (;;) {} };
+        plugin.commands.env = () => typeof require + typeof fetch + typeof process;
         "#,
     );
-    write_mod(&dir.0, "broken", json!({"id": "broken", "name": "Broken"}), "this is not js");
+    write_plugin(&dir.0, "broken", json!({"id": "broken", "name": "Broken"}), "this is not js");
 
-    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0).unwrap();
+    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
     assert_eq!(host.problems.len(), 1);
-    assert_eq!(host.problems[0].mod_id, "broken");
+    assert_eq!(host.problems[0].plugin_id, "broken");
 
     let mut run = |c: &str| host.command(Ctx::user(), "sneaky", c, json!({}));
     let e = run("write").unwrap_err().to_string();
@@ -190,14 +190,14 @@ fn sandbox_enforces_permissions_tables_and_time() {
     assert_eq!(run("view").unwrap().result, 1);
 }
 
-const SUGGESTION_VIEW: &str = "SELECT CAST(key AS INTEGER) AS transaction_id, json_extract(value_json, '$.category_id') AS category_id, 'Rule' AS category_name, json_extract(value_json, '$.confidence') AS confidence, 'rule' AS reason FROM mod_data WHERE mod_id = 'rules' AND collection = 's'";
+const SUGGESTION_VIEW: &str = "SELECT CAST(key AS INTEGER) AS transaction_id, json_extract(value_json, '$.category_id') AS category_id, 'Rule' AS category_name, json_extract(value_json, '$.confidence') AS confidence, 'rule' AS reason FROM plugin_data WHERE plugin_id = 'rules' AND collection = 's'";
 
 #[test]
 fn review_works_with_no_classifier_installed() {
     let dir = TempDir::new("noclassifier");
     install_defaults(&dir.0).unwrap();
     std::fs::remove_dir_all(dir.0.join("history-classifier")).unwrap();
-    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0).unwrap();
+    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
     assert!(host.problems.is_empty(), "{:?}", host.problems);
     let chq = id(&act(&mut host, json!({"action": "account.create", "name": "Chequing", "kind": "asset"})));
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
@@ -216,19 +216,19 @@ fn review_works_with_no_classifier_installed() {
 fn several_providers_combine_and_the_most_confident_wins() {
     let (d, host, _, _, gas, _) = setup("providers");
     // A second classifier: a rule that is very sure everything is Gas.
-    write_mod(
+    write_plugin(
         &d.0,
         "rules",
         json!({"id": "rules", "name": "Rules", "kinds": ["classifier"],
                "events": ["transaction.imported"],
                "views": {"s": SUGGESTION_VIEW}, "provides": {"suggestions": "s"}}),
         &format!(
-            "mod.onEvent = (n, p) => {{ for (const id of p.transaction_ids) \
+            "plugin.onEvent = (n, p) => {{ for (const id of p.transaction_ids) \
              nestegg.db.put('s', String(id), {{category_id: {gas}, confidence: 0.99}}); }};"
         ),
     );
     drop(host);
-    let mut host = Host::load(Book::open_in_memory().unwrap(), &d.0).unwrap();
+    let mut host = Host::load(Book::open_in_memory().unwrap(), &d.0, &Default::default()).unwrap();
     assert!(host.problems.is_empty(), "{:?}", host.problems);
     let chq = id(&act(&mut host, json!({"action": "account.create", "name": "Chequing", "kind": "asset"})));
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
@@ -249,16 +249,16 @@ fn several_providers_combine_and_the_most_confident_wins() {
 fn provider_missing_columns_is_reported_and_left_out() {
     let dir = TempDir::new("badprovider");
     install_defaults(&dir.0).unwrap();
-    write_mod(
+    write_plugin(
         &dir.0,
         "thin",
         json!({"id": "thin", "name": "Thin", "views": {"s": "SELECT 1 AS transaction_id"},
                "provides": {"suggestions": "s"}}),
         "",
     );
-    let host = Host::load(Book::open_in_memory().unwrap(), &dir.0).unwrap();
+    let host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
     assert_eq!(host.problems.len(), 1, "{:?}", host.problems);
-    assert_eq!(host.problems[0].mod_id, "thin");
+    assert_eq!(host.problems[0].plugin_id, "thin");
     assert!(host.problems[0].message.contains("lacks columns"));
     let n = host.book().query("SELECT COUNT(*) AS n FROM i_suggestions").unwrap().rows[0]["n"].clone();
     assert_eq!(n, 0);
@@ -309,7 +309,7 @@ fn categorizing_one_refreshes_suggestions_for_similar_payees() {
 }
 
 #[test]
-fn dry_run_includes_mod_reactions_and_saves_nothing() {
+fn dry_run_includes_plugin_reactions_and_saves_nothing() {
     let (_d, mut host, chq, food, _, _) = setup("dry");
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
     let preview = host
@@ -319,7 +319,7 @@ fn dry_run_includes_mod_reactions_and_saves_nothing() {
     assert_eq!(preview.result.result["created"].as_array().unwrap().len(), 4);
     let count = |host: &mut Host, sql: &str| host.book().query(sql).unwrap().rows[0]["n"].clone();
     assert_eq!(count(&mut host, "SELECT COUNT(*) AS n FROM transactions"), 0);
-    assert_eq!(count(&mut host, "SELECT COUNT(*) AS n FROM mod_data"), 0);
+    assert_eq!(count(&mut host, "SELECT COUNT(*) AS n FROM plugin_data"), 0);
     assert_eq!(count(&mut host, "SELECT COUNT(*) AS n FROM changes"), 4, "only the 4 account.create");
 
     host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
@@ -346,19 +346,19 @@ fn dry_run_includes_mod_reactions_and_saves_nothing() {
 #[test]
 fn page_scripts_are_syntax_checked() {
     let dir = TempDir::new("pages");
-    write_mod(
+    write_plugin(
         &dir.0,
         "page",
         json!({"id": "page", "name": "Page", "ui": "index.html"}),
-        "mod.commands.ok = () => 1;",
+        "plugin.commands.ok = () => 1;",
     );
     let m = dir.0.join("page");
     std::fs::write(m.join("index.html"), "<script src=\"a.js\"></script>").unwrap();
     std::fs::write(m.join("good.js"), "const x = 1;\nfunction f() { return x; }\n").unwrap();
     std::fs::write(m.join("module.js"), "import { a } from './good.js';\nexport const b = a;\n").unwrap();
     std::fs::write(m.join("bad.js"), "const x = 1;\nconst = 2;\n").unwrap();
-    let host = Host::load(Book::open_in_memory().unwrap(), &dir.0).unwrap();
-    let problems = nestegg_mods::check_page_scripts(host.get("page").unwrap());
+    let host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
+    let problems = nestegg_plugins::check_page_scripts(host.get("page").unwrap());
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].starts_with("bad.js:2:"), "{problems:?}");
 }
@@ -376,7 +376,7 @@ fn budget_targets_follow_income_and_month_overrides() {
 
     let budget = |host: &mut Host, cmd: &str, args: Value| -> Result<Value, String> {
         let out = host.command(Ctx { group_id: Some("b".into()), ..Ctx::new("agent") }, "budget", cmd, args).map_err(|e| e.to_string())?;
-        assert!(out.mod_errors.is_empty(), "{:?}", out.mod_errors);
+        assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
         Ok(out.result)
     };
     let amount = |host: &mut Host, month: &str, cat: i64| -> Value {
@@ -433,4 +433,29 @@ fn budget_targets_follow_income_and_month_overrides() {
     // All of it is one undo group.
     host.book().undo(&Ctx::user(), UndoTarget::Group("b".into())).unwrap();
     assert_eq!(amount(&mut host, "2026-12", food), Value::Null);
+}
+
+#[test]
+fn a_turned_off_plugin_is_listed_but_doesnt_run() {
+    let dir = TempDir::new("off");
+    install_defaults(&dir.0).unwrap();
+    let off = std::collections::BTreeSet::from(["import-review".to_string(), "history-classifier".to_string()]);
+    let mut host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &off).unwrap();
+    assert!(host.problems.is_empty(), "{:?}", host.problems);
+    assert!(host.plugins().all(|p| !off.contains(&p.manifest.id)));
+    let names: Vec<&str> = host.turned_off.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["History classifier", "Import review"]);
+
+    let err = host.command(Ctx::user(), "import-review", "list", json!({})).unwrap_err();
+    assert!(err.to_string().contains("is turned off"), "{err}");
+
+    // Without the classifier and review queue, an import just lands.
+    let chq = id(&act(&mut host, json!({"action": "account.create", "name": "Chequing", "kind": "asset"})));
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+    let out = host.import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping).unwrap();
+    assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+
+    host.reload(&dir.0, &Default::default()).unwrap();
+    assert!(host.turned_off.is_empty());
+    assert!(host.command(Ctx::user(), "import-review", "list", json!({})).is_ok());
 }

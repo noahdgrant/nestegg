@@ -15,7 +15,7 @@ use crate::schema;
 /// Who is making a change and how.
 #[derive(Clone, Debug)]
 pub struct Ctx {
-    /// `user`, `agent` or `mod:<id>`.
+    /// `user`, `agent` or `plugin:<id>`.
     pub actor: String,
     /// Changes sharing a group undo together.
     pub group_id: Option<String>,
@@ -43,7 +43,7 @@ pub struct Applied {
     pub change_id: Option<i64>,
     pub dry_run: bool,
     pub result: Value,
-    /// What happened, for mods to react to. Empty for a dry run.
+    /// What happened, for plugins to react to. Empty for a dry run.
     pub events: Vec<Event>,
 }
 
@@ -83,8 +83,8 @@ enum Inverse {
     DeleteImportBatch { batch_id: i64 },
     RestoreBookCurrency { currency: String, accounts: Vec<i64> },
     RestorePrice { date: String, currency: String, rate: Option<f64> },
-    RestoreModData {
-        mod_id: String,
+    RestorePluginData {
+        plugin_id: String,
         collection: String,
         key: String,
         value: Option<Value>,
@@ -154,7 +154,7 @@ impl Book {
     }
 
     /// Start a preview: everything until `end_preview` is rolled back then.
-    /// Lets a whole request, including what mods do in reaction, run as a
+    /// Lets a whole request, including what plugins do in reaction, run as a
     /// dry run.
     pub fn begin_preview(&mut self) -> Result<()> {
         self.conn.execute_batch("SAVEPOINT nestegg_preview")?;
@@ -322,8 +322,8 @@ impl Book {
 
 impl Book {
     /// Like [`Book::query`], but only data reached through a view may be read:
-    /// the core `v_*` views and views published by mods. Raw tables are
-    /// refused. Used for queries from mods.
+    /// the core `v_*` views and views published by plugins. Raw tables are
+    /// refused. Used for queries from plugins.
     pub fn query_views_only(&mut self, sql: &str) -> Result<QueryResult> {
         let views: std::collections::HashSet<String> = {
             let mut stmt = self
@@ -357,13 +357,13 @@ impl Book {
             Error::Sqlite(rusqlite::Error::SqliteFailure(f, _))
                 if f.code == rusqlite::ErrorCode::AuthorizationForStatementDenied =>
             {
-                Error::invalid("mods may only read v_* views and published mod views")
+                Error::invalid("plugins may only read v_* views and published plugin views")
             }
             other => other,
         })
     }
 
-    /// Create or replace a view published by a mod. `select` must be one
+    /// Create or replace a view published by a plugin. `select` must be one
     /// SELECT statement.
     pub fn publish_view(&mut self, name: &str, select: &str) -> Result<()> {
         let ok = !name.is_empty()
@@ -407,8 +407,8 @@ impl Book {
         Ok(())
     }
 
-    /// Names of views that are not core `v_*` views, i.e. published by mods
-    /// or built by the mod host.
+    /// Names of views that are not core `v_*` views, i.e. published by plugins
+    /// or built by the plugin host.
     pub fn published_views(&self) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT name FROM sqlite_master WHERE type = 'view' AND name NOT LIKE 'v\\_%' ESCAPE '\\' ORDER BY name",
@@ -434,17 +434,17 @@ impl Book {
         Ok(stmt.column_names().map(|c| c.to_string()).collect())
     }
 
-    pub fn mod_data_get(&self, mod_id: &str, collection: &str, key: &str) -> Result<Option<Value>> {
-        mod_data_get(&self.conn, mod_id, collection, key)
+    pub fn plugin_data_get(&self, plugin_id: &str, collection: &str, key: &str) -> Result<Option<Value>> {
+        plugin_data_get(&self.conn, plugin_id, collection, key)
     }
 
-    /// All documents in a mod's collection as (key, value), ordered by key.
-    pub fn mod_data_list(&self, mod_id: &str, collection: &str) -> Result<Vec<(String, Value)>> {
+    /// All documents in a plugin's collection as (key, value), ordered by key.
+    pub fn plugin_data_list(&self, plugin_id: &str, collection: &str) -> Result<Vec<(String, Value)>> {
         let mut stmt = self.conn.prepare(
-            "SELECT key, value_json FROM mod_data WHERE mod_id = ?1 AND collection = ?2 ORDER BY key",
+            "SELECT key, value_json FROM plugin_data WHERE plugin_id = ?1 AND collection = ?2 ORDER BY key",
         )?;
         let rows = stmt
-            .query_map(params![mod_id, collection], |r| {
+            .query_map(params![plugin_id, collection], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -668,44 +668,44 @@ fn exec(conn: &Connection, action: &Action, events: &mut Vec<Event>) -> Result<(
                 vec![Inverse::RestorePrice { date, currency, rate: Some(before) }],
             ))
         }
-        Action::ModDataPut {
-            mod_id,
+        Action::PluginDataPut {
+            plugin_id,
             collection,
             key,
             value,
         } => {
-            let before = mod_data_get(conn, mod_id, collection, key)?;
+            let before = plugin_data_get(conn, plugin_id, collection, key)?;
             conn.execute(
-                "INSERT INTO mod_data (mod_id, collection, key, value_json, updated_at)
+                "INSERT INTO plugin_data (plugin_id, collection, key, value_json, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (mod_id, collection, key)
+                 ON CONFLICT (plugin_id, collection, key)
                  DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
-                params![mod_id, collection, key, value.to_string(), Utc::now().to_rfc3339()],
+                params![plugin_id, collection, key, value.to_string(), Utc::now().to_rfc3339()],
             )?;
             Ok((
                 Value::Null,
-                vec![Inverse::RestoreModData {
-                    mod_id: mod_id.clone(),
+                vec![Inverse::RestorePluginData {
+                    plugin_id: plugin_id.clone(),
                     collection: collection.clone(),
                     key: key.clone(),
                     value: before,
                 }],
             ))
         }
-        Action::ModDataDelete {
-            mod_id,
+        Action::PluginDataDelete {
+            plugin_id,
             collection,
             key,
         } => {
-            let before = mod_data_get(conn, mod_id, collection, key)?;
+            let before = plugin_data_get(conn, plugin_id, collection, key)?;
             conn.execute(
-                "DELETE FROM mod_data WHERE mod_id = ?1 AND collection = ?2 AND key = ?3",
-                params![mod_id, collection, key],
+                "DELETE FROM plugin_data WHERE plugin_id = ?1 AND collection = ?2 AND key = ?3",
+                params![plugin_id, collection, key],
             )?;
             Ok((
                 Value::Null,
-                vec![Inverse::RestoreModData {
-                    mod_id: mod_id.clone(),
+                vec![Inverse::RestorePluginData {
+                    plugin_id: plugin_id.clone(),
                     collection: collection.clone(),
                     key: key.clone(),
                     value: before,
@@ -846,11 +846,11 @@ fn import_rows(
     ))
 }
 
-fn mod_data_get(conn: &Connection, mod_id: &str, collection: &str, key: &str) -> Result<Option<Value>> {
+fn plugin_data_get(conn: &Connection, plugin_id: &str, collection: &str, key: &str) -> Result<Option<Value>> {
     let raw: Option<String> = conn
         .query_row(
-            "SELECT value_json FROM mod_data WHERE mod_id = ?1 AND collection = ?2 AND key = ?3",
-            params![mod_id, collection, key],
+            "SELECT value_json FROM plugin_data WHERE plugin_id = ?1 AND collection = ?2 AND key = ?3",
+            params![plugin_id, collection, key],
             |r| r.get(0),
         )
         .optional()?;
@@ -1139,20 +1139,20 @@ fn apply_inverse(conn: &Connection, op: &Inverse) -> Result<()> {
             )?;
             conn.execute("DELETE FROM import_batches WHERE id = ?1", [batch_id])?;
         }
-        Inverse::RestoreModData { mod_id, collection, key, value } => match value {
+        Inverse::RestorePluginData { plugin_id, collection, key, value } => match value {
             Some(v) => {
                 conn.execute(
-                    "INSERT INTO mod_data (mod_id, collection, key, value_json, updated_at)
+                    "INSERT INTO plugin_data (plugin_id, collection, key, value_json, updated_at)
                      VALUES (?1, ?2, ?3, ?4, ?5)
-                     ON CONFLICT (mod_id, collection, key)
+                     ON CONFLICT (plugin_id, collection, key)
                      DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
-                    params![mod_id, collection, key, v.to_string(), Utc::now().to_rfc3339()],
+                    params![plugin_id, collection, key, v.to_string(), Utc::now().to_rfc3339()],
                 )?;
             }
             None => {
                 conn.execute(
-                    "DELETE FROM mod_data WHERE mod_id = ?1 AND collection = ?2 AND key = ?3",
-                    params![mod_id, collection, key],
+                    "DELETE FROM plugin_data WHERE plugin_id = ?1 AND collection = ?2 AND key = ?3",
+                    params![plugin_id, collection, key],
                 )?;
             }
         },

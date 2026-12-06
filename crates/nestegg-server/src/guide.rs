@@ -1,12 +1,12 @@
 //! The agent guide: a fixed template filled in from this install (paths,
-//! actions, views, mods). `nestegg guide` prints it and the app writes it to
+//! actions, views, plugins). `nestegg guide` prints it and the app writes it to
 //! AGENTS.md in the config folder.
 
 use std::fmt::Write as _;
 use std::path::Path;
 
 use nestegg_core::Action;
-use nestegg_mods::Host;
+use nestegg_plugins::Host;
 
 const TEMPLATE: &str = include_str!("../guide.md");
 
@@ -21,13 +21,13 @@ pub fn guide(host: &Host, paths: &GuidePaths) -> String {
         .replace("{{paths}}", &paths_section(paths))
         .replace("{{actions}}", &actions_section())
         .replace("{{views}}", &views_section(host))
-        .replace("{{mods}}", &mods_section(host, paths.config_dir))
+        .replace("{{plugins}}", &plugins_section(host, paths.config_dir))
 }
 
 fn paths_section(p: &GuidePaths) -> String {
     format!(
         "- Book: `{}` (`--book` or `NESTEGG_BOOK`)\n\
-         - Config folder: `{}` (`--config` or `NESTEGG_CONFIG`), holding `mods/` and `layouts/`\n\
+         - Config folder: `{}` (`--config` or `NESTEGG_CONFIG`), holding `plugins/` and `layouts/`\n\
          - App: http://127.0.0.1:{}/ while `nestegg serve` runs",
         p.book.display(),
         p.config_dir.display(),
@@ -60,9 +60,9 @@ fn views_section(host: &Host) -> String {
     s.trim_end().to_string()
 }
 
-fn mods_section(host: &Host, config_dir: &Path) -> String {
+fn plugins_section(host: &Host, config_dir: &Path) -> String {
     let mut s = String::new();
-    for m in host.mods() {
+    for m in host.plugins() {
         let mf = &m.manifest;
         let _ = writeln!(s, "### {} (`{}`)\n", mf.name, mf.id);
         if !mf.description.is_empty() {
@@ -83,7 +83,7 @@ fn mods_section(host: &Host, config_dir: &Path) -> String {
                         let _ = writeln!(s, "  - `{c}`: {about}");
                     }
                     None => {
-                        let _ = writeln!(s, "  - `{c}`: undocumented; read the mod's `main.js`");
+                        let _ = writeln!(s, "  - `{c}`: undocumented; read the plugin's `main.js`");
                     }
                 }
             }
@@ -107,15 +107,15 @@ fn mods_section(host: &Host, config_dir: &Path) -> String {
         s.push('\n');
     }
     if !host.problems.is_empty() {
-        s.push_str("### Mods that failed to load\n\n");
+        s.push_str("### Plugins that failed to load\n\n");
         for p in &host.problems {
-            let _ = writeln!(s, "- `{}`: {}", p.mod_id, p.message);
+            let _ = writeln!(s, "- `{}`: {}", p.plugin_id, p.message);
         }
     }
     s.trim_end().to_string()
 }
 
-const AGENTS_HEADER: &str = "<!-- Written by Nestegg each time it starts and after mods change. \
+const AGENTS_HEADER: &str = "<!-- Written by Nestegg each time it starts and after plugins change. \
 Edits here are replaced; run `nestegg guide` for the current text. -->\n\n";
 
 /// Write AGENTS.md (and a CLAUDE.md that includes it) into the config folder

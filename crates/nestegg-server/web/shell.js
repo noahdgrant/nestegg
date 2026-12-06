@@ -1,12 +1,12 @@
-// The shell: builds the page from the layout, hosts each mod's UI in a
-// sandboxed iframe, and carries their requests to the API. Mod frames never
-// see the token; the shell adds their mod id to every call, and the server
-// checks that mod's permissions.
+// The shell: builds the page from the layout, hosts each plugin's UI in a
+// sandboxed iframe, and carries their requests to the API. Plugin frames never
+// see the token; the shell adds their plugin id to every call, and the server
+// checks that plugin's permissions.
 "use strict";
 
 const token = document.querySelector('meta[name="nestegg-token"]').content;
 let current = null; // { layout, layout_error, views, problems }
-const frames = []; // [{ modId, frame }]
+const frames = []; // [{ pluginId, frame }]
 let state = loadState();
 
 function loadState() {
@@ -46,7 +46,7 @@ function toast(message, kind = "error") {
 }
 
 function reportOutcome(out) {
-  for (const e of out?.mod_errors || []) toast(`${e.mod_id}: ${e.message}`);
+  for (const e of out?.plugin_errors || []) toast(`${e.plugin_id}: ${e.message}`);
 }
 
 function pageId() {
@@ -59,7 +59,7 @@ function renderBanner() {
   const b = document.getElementById("banner");
   const lines = [];
   if (current.layout_error) lines.push(`Layout not applied: ${current.layout_error}`);
-  for (const p of current.problems) lines.push(`Mod ${p.mod_id}: ${p.message.split("\n")[0]}`);
+  for (const p of current.problems) lines.push(`Plugin ${p.plugin_id}: ${p.message.split("\n")[0]}`);
   b.hidden = lines.length === 0;
   b.replaceChildren(...lines.map((l) => Object.assign(document.createElement("div"), { textContent: l })));
 }
@@ -91,6 +91,22 @@ function errorCard(title, detail) {
   return card;
 }
 
+function offCard(plugin) {
+  const card = document.createElement("section");
+  card.className = "region off-card";
+  const h = document.createElement("h2");
+  h.textContent = `${plugin.name} is turned off`;
+  const p = document.createElement("p");
+  p.className = "muted";
+  p.textContent = "Its page shows here when it's on.";
+  const btn = document.createElement("button");
+  btn.className = "btn primary";
+  btn.textContent = `Turn on ${plugin.name}`;
+  btn.addEventListener("click", () => setPluginOn(plugin.id, true));
+  card.append(h, p, btn);
+  return card;
+}
+
 function renderPage() {
   const page = current.layout.pages.find((p) => p.id === pageId());
   const main = document.getElementById("page");
@@ -98,19 +114,21 @@ function renderPage() {
     page.columns || `repeat(${Math.max(1, page.regions.length)}, minmax(0, 1fr))`;
   frames.length = 0;
   const children = page.regions.map((region) => {
-    const view = current.views.find((v) => v.id === region.mod);
+    const view = current.views.find((v) => v.id === region.plugin);
+    const off = current.turned_off?.find((p) => p.id === region.plugin);
+    if (!view && off) return offCard(off);
     if (!view) {
-      const problem = current.problems.find((p) => p.mod_id === region.mod);
+      const problem = current.problems.find((p) => p.plugin_id === region.plugin);
       return problem
-        ? errorCard(`${region.mod} failed to load`, problem.message)
-        : errorCard(`No mod "${region.mod}"`, "Install it in the mods folder, or remove it from the layout.");
+        ? errorCard(`${region.plugin} failed to load`, problem.message)
+        : errorCard(`No plugin "${region.plugin}"`, "Install it in the plugins folder, or remove it from the layout.");
     }
     const frame = document.createElement("iframe");
     frame.className = "region";
     frame.title = view.name;
     frame.sandbox = "allow-scripts allow-forms allow-modals";
-    frame.src = `/mods/${encodeURIComponent(view.id)}/${view.ui}`;
-    frames.push({ modId: view.id, frame });
+    frame.src = `/plugins/${encodeURIComponent(view.id)}/${view.ui}`;
+    frames.push({ pluginId: view.id, frame });
     return frame;
   });
   main.replaceChildren(...children);
@@ -216,7 +234,7 @@ window.addEventListener("hashchange", () => {
 });
 
 // Scripted steps for `nestegg screenshot`: {click}, {fill} run in a region
-// (the first that has a match, or `mod`), {state: {key: value}} sets shared
+// (the first that has a match, or `plugin`), {state: {key: value}} sets shared
 // page state. Resolves to what happened; rejects with why it failed.
 let actSeq = 0;
 const actPending = new Map();
@@ -229,8 +247,8 @@ window.__nesteggAct = async (step) => {
     saveState();
     return "state set";
   }
-  let targets = frames.filter((f) => !step.mod || f.modId === step.mod);
-  if (!targets.length) throw new Error(step.mod ? `no region shows mod "${step.mod}"` : "no regions on this page");
+  let targets = frames.filter((f) => !step.plugin || f.pluginId === step.plugin);
+  if (!targets.length) throw new Error(step.plugin ? `no region shows plugin "${step.plugin}"` : "no regions on this page");
   const send = (frame, step) => {
     const actId = ++actSeq;
     return new Promise((resolve) => {
@@ -243,16 +261,16 @@ window.__nesteggAct = async (step) => {
     const counts = await Promise.all(targets.map((t) => send(t.frame, { ...step, probe: true })));
     const matching = targets.filter((_, i) => Number(counts[i].ok) > 0);
     if (matching.length > 1) {
-      const names = matching.map((t) => `"${t.modId}"`).join(", ");
-      throw new Error(`matches in several regions (${names}); add "mod" to the step to pick one`);
+      const names = matching.map((t) => `"${t.pluginId}"`).join(", ");
+      throw new Error(`matches in several regions (${names}); add "plugin" to the step to pick one`);
     }
     if (matching.length === 1) targets = matching;
   }
   const errors = [];
-  for (const { modId, frame } of targets) {
+  for (const { pluginId, frame } of targets) {
     const reply = await send(frame, step);
-    if ("ok" in reply) return `${modId}: ${reply.ok}`;
-    errors.push(`${modId}: ${reply.error}`);
+    if ("ok" in reply) return `${pluginId}: ${reply.ok}`;
+    errors.push(`${pluginId}: ${reply.error}`);
   }
   throw new Error(errors.join("; "));
 };
@@ -275,7 +293,7 @@ window.addEventListener("message", async (ev) => {
   }
   if (!entry || !m || m.nestegg !== 1 || !m.id) return;
   const reply = (payload) => ev.source.postMessage({ nestegg: 1, id: m.id, ...payload }, "*");
-  const base = `/mod/${encodeURIComponent(entry.modId)}`;
+  const base = `/plugin/${encodeURIComponent(entry.pluginId)}`;
   const args = m.args || {};
   try {
     let result = null;
@@ -312,13 +330,13 @@ window.addEventListener("message", async (ev) => {
       case "error": {
         const where = args.source ? ` (${args.source.split("/").pop()}:${args.line})` : "";
         const message = `${args.message}${where}`;
-        toastOnce(`${entry.modId}: ${message}`);
+        toastOnce(`${entry.pluginId}: ${message}`);
         await api(`${base}/error`, { message, source: args.source || "", line: args.line || 0 });
         break;
       }
       case "size":
         window.__nesteggSizes = window.__nesteggSizes || {};
-        window.__nesteggSizes[entry.modId] = { content: Number(args.content), frame: Number(args.frame) };
+        window.__nesteggSizes[entry.pluginId] = { content: Number(args.content), frame: Number(args.frame) };
         break;
       case "toast":
         toast(String(args.message), args.kind === "error" ? "error" : "info");
@@ -348,7 +366,103 @@ events.onmessage = (e) => {
     broadcast({ type: "data" });
     recheckCurrency();
   }
-  if (m.type === "reload") load();
+  if (m.type === "reload") {
+    load();
+    refreshPluginsPane();
+  }
 };
 
 load();
+
+// ---- Plugins pane ------------------------------------------------------------
+
+const KIND_TEXT = {
+  parser: "Reads bank files",
+  classifier: "Sorts transactions",
+  job: "Runs in the background",
+  view: "Has a page",
+};
+
+function pluginSummary(p) {
+  const parts = (p.kinds || []).map((k) => KIND_TEXT[k]).filter(Boolean);
+  if (p.ui && !p.kinds?.includes("view")) parts.push("Has a page");
+  if (p.events?.length) parts.push("Reacts to changes");
+  if (p.version) parts.push(`v${p.version}`);
+  parts.push(p.id);
+  return parts.join(" · ");
+}
+
+function pluginItem(p) {
+  const li = document.createElement("li");
+  if (p.status !== "on") li.className = "off";
+  const top = document.createElement("div");
+  top.className = "plugin-top";
+  const name = Object.assign(document.createElement("span"), { className: "name", textContent: p.name });
+  top.append(name);
+  if (p.default) top.append(Object.assign(document.createElement("span"), { className: "tag", textContent: "Built in" }));
+  if (p.status === "failed") {
+    top.append(Object.assign(document.createElement("span"), { className: "tag failed", textContent: "Didn't load" }));
+  }
+  const sw = document.createElement("input");
+  sw.type = "checkbox";
+  sw.className = "switch";
+  sw.setAttribute("role", "switch");
+  sw.checked = p.status !== "off";
+  sw.setAttribute("aria-label", `${p.name} on`);
+  sw.title = sw.checked ? `Turn ${p.name} off` : `Turn ${p.name} on`;
+  sw.addEventListener("change", async () => {
+    sw.disabled = true;
+    await setPluginOn(p.id, sw.checked);
+  });
+  top.append(sw);
+  li.append(top);
+  if (p.description) li.append(Object.assign(document.createElement("p"), { textContent: p.description }));
+  if (p.error) li.append(Object.assign(document.createElement("pre"), { textContent: p.error }));
+  for (const w of p.warnings || []) {
+    li.append(Object.assign(document.createElement("p"), { className: "warning", textContent: w }));
+  }
+  li.append(Object.assign(document.createElement("p"), { className: "meta", textContent: pluginSummary(p) }));
+  return li;
+}
+
+function renderPlugins(list) {
+  const ul = document.getElementById("plugins-list");
+  ul.replaceChildren(...(list.length ? list.map(pluginItem) : [Object.assign(document.createElement("li"), {
+    className: "muted", textContent: "No plugins installed.",
+  })]));
+}
+
+async function refreshPluginsPane() {
+  const pane = document.getElementById("plugins-pane");
+  if (!pane.open) return;
+  try {
+    renderPlugins((await api("/plugins")).plugins);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function setPluginOn(id, on) {
+  try {
+    const out = await api(`/plugins/${encodeURIComponent(id)}`, { on });
+    renderPlugins(out.plugins);
+    const p = out.plugins.find((x) => x.id === id);
+    if (on && p?.status === "failed") toast(`${p.name} is on but didn't load: ${p.error.split("\n")[0]}`);
+    else toast(`${p?.name || id} is ${on ? "on" : "off"}`, "info");
+    await load(); // pages that show it, or showed it, change
+  } catch (e) {
+    toast(e.message);
+    refreshPluginsPane();
+  }
+}
+
+document.getElementById("plugins-open").addEventListener("click", async () => {
+  const pane = document.getElementById("plugins-pane");
+  pane.showModal();
+  await refreshPluginsPane();
+});
+document.getElementById("plugins-close").addEventListener("click", () => document.getElementById("plugins-pane").close());
+document.getElementById("plugins-pane").addEventListener("click", (ev) => {
+  // A click on the backdrop lands on the dialog itself.
+  if (ev.target === ev.currentTarget) ev.currentTarget.close();
+});

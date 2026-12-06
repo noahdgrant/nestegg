@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// `manifest.json` in a mod's folder.
+/// `manifest.json` in a plugin's folder.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Manifest {
     /// Lowercase letters, digits and `-`. Also the folder name.
@@ -12,37 +12,37 @@ pub struct Manifest {
     pub version: String,
     #[serde(default)]
     pub description: String,
-    /// What the mod does: `parser`, `classifier`, `job`, `command`.
+    /// What the plugin does: `parser`, `classifier`, `job`, `command`.
     #[serde(default)]
     pub kinds: Vec<String>,
-    /// Script to run in the sandbox, relative to the mod folder. Defaults to
+    /// Script to run in the sandbox, relative to the plugin folder. Defaults to
     /// `main.js` when that file exists.
     #[serde(default)]
     pub entry: Option<String>,
-    /// HTML page for the mod's UI, shown in a sandboxed frame. Mods with a UI
+    /// HTML page for the plugin's UI, shown in a sandboxed frame. Plugins with a UI
     /// can be placed in layouts.
     #[serde(default)]
     pub ui: Option<String>,
     #[serde(default)]
     pub permissions: Permissions,
-    /// Events the mod's `onEvent` receives.
+    /// Events the plugin's `onEvent` receives.
     #[serde(default)]
     pub events: Vec<String>,
-    /// Read-only views the mod publishes: name -> SELECT, or the name of a
-    /// `.sql` file in the mod folder holding the SELECT. The view is created
+    /// Read-only views the plugin publishes: name -> SELECT, or the name of a
+    /// `.sql` file in the plugin folder holding the SELECT. The view is created
     /// as `<id>_<name>` with `-` replaced by `_`.
     #[serde(default)]
     pub views: BTreeMap<String, String>,
-    /// Interfaces this mod implements: interface -> one of its `views`.
+    /// Interfaces this plugin implements: interface -> one of its `views`.
     /// The host combines every provider into the view `i_<interface>`.
     #[serde(default)]
     pub provides: BTreeMap<String, String>,
-    /// Interfaces this mod reads, with the columns it needs. Guarantees that
+    /// Interfaces this plugin reads, with the columns it needs. Guarantees that
     /// `i_<interface>` exists (empty when nothing provides it) and that every
     /// provider has these columns.
     #[serde(default)]
     pub uses: BTreeMap<String, Vec<String>>,
-    /// What each of the mod's commands takes and does, shown in the agent
+    /// What each of the plugin's commands takes and does, shown in the agent
     /// guide: command name -> description.
     #[serde(default)]
     pub commands: BTreeMap<String, String>,
@@ -57,7 +57,7 @@ pub(crate) fn is_ident(s: &str) -> bool {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Permissions {
-    /// Core actions the mod may call. Writing its own data needs no permission.
+    /// Core actions the plugin may call. Writing its own data needs no permission.
     #[serde(default)]
     pub actions: Vec<String>,
 }
@@ -74,7 +74,7 @@ impl Manifest {
         format!("{}_{}", self.id.replace('-', "_"), name)
     }
 
-    /// Problems that stop the mod from loading.
+    /// Problems that stop the plugin from loading.
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
         let id_ok = !self.id.is_empty()
@@ -91,7 +91,7 @@ impl Manifest {
         if let Some(ui) = &self.ui
             && (ui.contains("..") || ui.starts_with('/'))
         {
-            out.push(format!("ui '{ui}' must be a file inside the mod folder"));
+            out.push(format!("ui '{ui}' must be a file inside the plugin folder"));
         }
         if self.id == "i" {
             out.push("id 'i' is reserved for interface views".into());
@@ -136,9 +136,9 @@ impl Manifest {
             if !nestegg_core::Action::NAMES.contains(&a.as_str()) {
                 out.push(format!("unknown action '{a}' in permissions"));
             }
-            if a.starts_with("mod.data.") {
+            if a.starts_with("plugin.data.") {
                 out.push(format!(
-                    "'{a}' is not needed: use nestegg.db for the mod's own data"
+                    "'{a}' is not needed: use nestegg.db for the plugin's own data"
                 ));
             }
         }

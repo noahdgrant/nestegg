@@ -19,7 +19,7 @@
     ]
   },
   "views": {
-    "pending": "SELECT CAST(key AS INTEGER) AS transaction_id, json_extract(value_json, '$.batch_id') AS batch_id FROM mod_data WHERE mod_id = 'import-review' AND collection = 'pending'"
+    "pending": "SELECT CAST(key AS INTEGER) AS transaction_id, json_extract(value_json, '$.batch_id') AS batch_id FROM plugin_data WHERE plugin_id = 'import-review' AND collection = 'pending'"
   },
   "uses": {
     "suggestions": [

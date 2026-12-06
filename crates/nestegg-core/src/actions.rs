@@ -63,16 +63,16 @@ pub enum Action {
     },
     #[serde(rename = "price.delete")]
     PriceDelete { date: NaiveDate, currency: String },
-    #[serde(rename = "mod.data.put")]
-    ModDataPut {
-        mod_id: String,
+    #[serde(rename = "plugin.data.put")]
+    PluginDataPut {
+        plugin_id: String,
         collection: String,
         key: String,
         value: serde_json::Value,
     },
-    #[serde(rename = "mod.data.delete")]
-    ModDataDelete {
-        mod_id: String,
+    #[serde(rename = "plugin.data.delete")]
+    PluginDataDelete {
+        plugin_id: String,
         collection: String,
         key: String,
     },
@@ -93,7 +93,7 @@ pub struct ImportRow {
     pub bank_id: Option<String>,
 }
 
-/// Something that happened, for mods to react to.
+/// Something that happened, for plugins to react to.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Event {
     pub name: String,
@@ -118,8 +118,8 @@ impl Action {
             Action::BookSetCurrency { .. } => "book.set_currency",
             Action::PriceSet { .. } => "price.set",
             Action::PriceDelete { .. } => "price.delete",
-            Action::ModDataPut { .. } => "mod.data.put",
-            Action::ModDataDelete { .. } => "mod.data.delete",
+            Action::PluginDataPut { .. } => "plugin.data.put",
+            Action::PluginDataDelete { .. } => "plugin.data.delete",
         }
     }
 
@@ -135,8 +135,8 @@ impl Action {
         "book.set_currency",
         "price.set",
         "price.delete",
-        "mod.data.put",
-        "mod.data.delete",
+        "plugin.data.put",
+        "plugin.data.delete",
     ];
 
     /// One line and an example per action, for help text and the agent guide.
@@ -164,14 +164,14 @@ impl Action {
          r#"{"date":"2026-11-02","currency":"USD","rate":1.39}"#),
         ("price.delete", "Remove a recorded exchange rate.",
          r#"{"date":"2026-11-02","currency":"USD"}"#),
-        ("mod.data.put", "Store a mod document (mods normally use nestegg.db.put).",
-         r#"{"mod_id":"my-mod","collection":"settings","key":"theme","value":{"color":"green"}}"#),
-        ("mod.data.delete", "Delete a mod document.",
-         r#"{"mod_id":"my-mod","collection":"settings","key":"theme"}"#),
+        ("plugin.data.put", "Store a plugin document (plugins normally use nestegg.db.put).",
+         r#"{"plugin_id":"my-plugin","collection":"settings","key":"theme","value":{"color":"green"}}"#),
+        ("plugin.data.delete", "Delete a plugin document.",
+         r#"{"plugin_id":"my-plugin","collection":"settings","key":"theme"}"#),
     ];
 }
 
-/// A transaction as written by a person, mod or agent. Give either `postings`
+/// A transaction as written by a person, plugin or agent. Give either `postings`
 /// (detailed form) or `account_id` + `amount_cents` + optional `category_id`
 /// (simple form). In simple form the amount is from the account's side:
 /// negative = money out. A missing category means Uncategorized.

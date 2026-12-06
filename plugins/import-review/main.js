@@ -9,11 +9,11 @@
 //   approve_all {min_confidence?}          approve every suggestion at or
 //                                          above min_confidence (default 0.8)
 //
-// Suggestions come from i_suggestions: every installed mod that provides the
+// Suggestions come from i_suggestions: every installed plugin that provides the
 // "suggestions" interface. When several suggest a category for the same
 // transaction, the most confident one wins.
 
-mod.onEvent = (name, payload) => {
+plugin.onEvent = (name, payload) => {
   if (name === "transaction.imported") {
     for (const id of payload.transaction_ids) {
       nestegg.db.put("pending", String(id), { batch_id: payload.batch_id });
@@ -80,9 +80,9 @@ function approveOne(item, categoryId) {
   return { transaction_id: item.transaction_id, category_id: chosen };
 }
 
-mod.commands.list = () => pending();
+plugin.commands.list = () => pending();
 
-mod.commands.approve = ({ transaction_id, category_id, items }) => {
+plugin.commands.approve = ({ transaction_id, category_id, items }) => {
   const queue = pending();
   const one = ({ transaction_id, category_id }) => {
     const item = queue.find((p) => p.transaction_id === Number(transaction_id));
@@ -93,7 +93,7 @@ mod.commands.approve = ({ transaction_id, category_id, items }) => {
   return one({ transaction_id, category_id });
 };
 
-mod.commands.approve_all = ({ min_confidence = 0.8 } = {}) => {
+plugin.commands.approve_all = ({ min_confidence = 0.8 } = {}) => {
   const approved = [];
   let left = 0;
   for (const item of pending()) {

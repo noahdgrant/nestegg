@@ -7,10 +7,10 @@
       "columns": "300px 1fr",
       "regions": [
         {
-          "mod": "accounts-sidebar"
+          "plugin": "accounts-sidebar"
         },
         {
-          "mod": "register"
+          "plugin": "register"
         }
       ]
     },
@@ -19,7 +19,7 @@
       "title": "Import & review",
       "regions": [
         {
-          "mod": "import-review"
+          "plugin": "import-review"
         }
       ]
     },
@@ -28,7 +28,7 @@
       "title": "Budget",
       "regions": [
         {
-          "mod": "budget"
+          "plugin": "budget"
         }
       ]
     },
@@ -37,7 +37,7 @@
       "title": "Spending",
       "regions": [
         {
-          "mod": "spending-chart"
+          "plugin": "spending-chart"
         }
       ]
     }

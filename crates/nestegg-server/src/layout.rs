@@ -40,7 +40,7 @@ fn read(config_dir: &Path) -> Result<Value, String> {
     Ok(v)
 }
 
-/// Shape: {"title"?, "pages": [{"id", "title", "columns"?, "regions": [{"mod"}]}]}
+/// Shape: {"title"?, "pages": [{"id", "title", "columns"?, "regions": [{"plugin"}]}]}
 pub fn check(v: &Value) -> Result<(), String> {
     let pages = v
         .get("pages")
@@ -59,9 +59,9 @@ pub fn check(v: &Value) -> Result<(), String> {
             .and_then(Value::as_array)
             .ok_or(format!("page '{id}' needs a \"regions\" list"))?;
         for (j, r) in regions.iter().enumerate() {
-            r.get("mod")
+            r.get("plugin")
                 .and_then(Value::as_str)
-                .ok_or(format!("page '{id}' region {j} needs a \"mod\""))?;
+                .ok_or(format!("page '{id}' region {j} needs a \"plugin\""))?;
         }
     }
     Ok(())

@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use crate::error::Result;
 
 /// Ordered migrations; index + 1 is the schema version stored in `user_version`.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
 
 /// Currencies. The book has one currency, which transactions balance in and
 /// reports use. An account can hold another currency: its postings' amounts
@@ -262,6 +262,18 @@ JOIN (
 const V5: &str = r#"
 INSERT INTO book_settings (key, value)
 SELECT 'currency_chosen', CASE WHEN EXISTS (SELECT 1 FROM transactions) THEN '1' ELSE '0' END;
+"#;
+
+/// Mods are now called plugins: their storage, the actor names in the change
+/// log, and the plugin.data.* actions and their undo steps.
+const V6: &str = r#"
+ALTER TABLE mod_data RENAME TO plugin_data;
+ALTER TABLE plugin_data RENAME COLUMN mod_id TO plugin_id;
+UPDATE changes SET actor = 'plugin:' || substr(actor, 5) WHERE actor LIKE 'mod:%';
+UPDATE changes SET action = 'plugin.data.' || substr(action, 10), args_json = replace(args_json, '"mod_id":', '"plugin_id":')
+WHERE action LIKE 'mod.data.%';
+UPDATE changes SET inverse_json = replace(replace(inverse_json, '"op":"restore_mod_data"', '"op":"restore_plugin_data"'), '"mod_id":', '"plugin_id":')
+WHERE inverse_json LIKE '%"op":"restore_mod_data"%';
 "#;
 
 pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {

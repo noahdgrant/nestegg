@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -16,7 +16,7 @@ const PRELUDE: &str = include_str!("prelude.js");
 const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 const STACK_LIMIT: usize = 1024 * 1024;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
-/// Guards against mods that keep triggering each other.
+/// Guards against plugins that keep triggering each other.
 const MAX_EVENTS_PER_REQUEST: usize = 10_000;
 
 /// State the host functions share with the host.
@@ -48,13 +48,13 @@ impl Shared {
     }
 }
 
-pub struct LoadedMod {
+pub struct LoadedPlugin {
     pub manifest: Manifest,
     pub dir: PathBuf,
     js: Option<Js>,
 }
 
-/// A mod's script runtime. Mods with only a UI have none.
+/// A plugin's script runtime. Plugins with only a UI have none.
 struct Js {
     // Field order matters: the context must drop before its runtime.
     context: Context,
@@ -62,41 +62,43 @@ struct Js {
     deadline: Rc<Cell<Instant>>,
 }
 
-/// A problem with one mod. Other mods keep working.
+/// A problem with one plugin. Other plugins keep working.
 #[derive(Serialize, Debug, Clone)]
-pub struct ModProblem {
-    pub mod_id: String,
+pub struct PluginProblem {
+    pub plugin_id: String,
     pub message: String,
 }
 
 #[derive(Serialize, Debug)]
 pub struct Outcome<T> {
     pub result: T,
-    /// Whether anything was saved, by the request or by mods reacting to it.
+    /// Whether anything was saved, by the request or by plugins reacting to it.
     pub changed: bool,
-    /// A dry run: the request and mods' reactions ran, then were rolled back.
+    /// A dry run: the request and plugins' reactions ran, then were rolled back.
     /// Change ids in the result do not exist.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
-    /// Errors from mods reacting to events. The request itself succeeded.
+    /// Errors from plugins reacting to events. The request itself succeeded.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub mod_errors: Vec<ModProblem>,
+    pub plugin_errors: Vec<PluginProblem>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub logs: Vec<String>,
 }
 
 pub struct Host {
     shared: Rc<Shared>,
-    mods: Vec<LoadedMod>,
-    /// Mods that failed to load.
-    pub problems: Vec<ModProblem>,
+    plugins: Vec<LoadedPlugin>,
+    /// Plugins that failed to load.
+    pub problems: Vec<PluginProblem>,
+    /// Installed plugins that are turned off: not loaded, but listed.
+    pub turned_off: Vec<Manifest>,
     writes_at_begin: u64,
 }
 
 impl Host {
-    /// Load every mod in `mods_dir`. A mod that fails to load is recorded in
-    /// `problems` and skipped.
-    pub fn load(book: Book, mods_dir: &Path) -> Result<Self> {
+    /// Load every plugin in `plugins_dir` except the ids in `off`. A plugin
+    /// that fails to load is recorded in `problems` and skipped.
+    pub fn load(book: Book, plugins_dir: &Path, off: &BTreeSet<String>) -> Result<Self> {
         let shared = Rc::new(Shared {
             book: RefCell::new(book),
             queue: RefCell::new(VecDeque::new()),
@@ -106,21 +108,23 @@ impl Host {
         });
         let mut host = Host {
             shared,
-            mods: Vec::new(),
+            plugins: Vec::new(),
             problems: Vec::new(),
+            turned_off: Vec::new(),
             writes_at_begin: 0,
         };
-        host.reload(mods_dir)?;
+        host.reload(plugins_dir, off)?;
         Ok(host)
     }
 
-    /// Drop every loaded mod and load `mods_dir` again, e.g. after files
+    /// Drop every loaded plugin and load `plugins_dir` again, e.g. after files
     /// change. The book is kept.
-    pub fn reload(&mut self, mods_dir: &Path) -> Result<()> {
-        self.mods.clear();
+    pub fn reload(&mut self, plugins_dir: &Path, off: &BTreeSet<String>) -> Result<()> {
+        self.plugins.clear();
         self.problems.clear();
+        self.turned_off.clear();
         let host = self;
-        let mut dirs: Vec<PathBuf> = match std::fs::read_dir(mods_dir) {
+        let mut dirs: Vec<PathBuf> = match std::fs::read_dir(plugins_dir) {
             Ok(rd) => rd
                 .filter_map(|e| e.ok())
                 .map(|e| e.path())
@@ -135,10 +139,14 @@ impl Host {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            if off.contains(&fallback_id) {
+                host.turned_off.push(read_manifest_loosely(&dir, &fallback_id));
+                continue;
+            }
             match host.load_one(&dir) {
-                Ok(m) => host.mods.push(m),
-                Err(e) => host.problems.push(ModProblem {
-                    mod_id: fallback_id,
+                Ok(m) => host.plugins.push(m),
+                Err(e) => host.problems.push(PluginProblem {
+                    plugin_id: fallback_id,
                     message: e.to_string(),
                 }),
             }
@@ -147,11 +155,11 @@ impl Host {
         Ok(())
     }
 
-    /// Rebuild every `i_<interface>` view from the loaded mods: one row set
-    /// per provider, combined, with a `source` column naming the mod.
+    /// Rebuild every `i_<interface>` view from the loaded plugins: one row set
+    /// per provider, combined, with a `source` column naming the plugin.
     fn build_interfaces(&mut self) -> Result<()> {
         let mut names: Vec<String> = self
-            .mods
+            .plugins
             .iter()
             .flat_map(|m| m.manifest.provides.keys().chain(m.manifest.uses.keys()))
             .cloned()
@@ -171,7 +179,7 @@ impl Host {
         for iface in &names {
             // Columns: what consumers need, else what the first provider has.
             let mut columns: Vec<String> = Vec::new();
-            for m in &self.mods {
+            for m in &self.plugins {
                 for c in m.manifest.uses.get(iface).into_iter().flatten() {
                     if !columns.contains(c) {
                         columns.push(c.clone());
@@ -179,7 +187,7 @@ impl Host {
                 }
             }
             let providers: Vec<(String, String)> = self
-                .mods
+                .plugins
                 .iter()
                 .filter_map(|m| {
                     m.manifest
@@ -195,12 +203,12 @@ impl Host {
             }
 
             let mut selects = Vec::new();
-            for (mod_id, view) in &providers {
+            for (plugin_id, view) in &providers {
                 let have = book.columns_of(view)?;
                 let missing: Vec<&String> = columns.iter().filter(|c| !have.contains(c)).collect();
                 if !missing.is_empty() {
-                    self.problems.push(ModProblem {
-                        mod_id: mod_id.clone(),
+                    self.problems.push(PluginProblem {
+                        plugin_id: plugin_id.clone(),
                         message: format!(
                             "provides '{iface}' but view {view} lacks columns {missing:?}; it is left out of i_{iface}"
                         ),
@@ -208,7 +216,7 @@ impl Host {
                     continue;
                 }
                 selects.push(format!(
-                    "SELECT '{mod_id}' AS source, {} FROM {view}",
+                    "SELECT '{plugin_id}' AS source, {} FROM {view}",
                     columns.join(", ")
                 ));
             }
@@ -225,17 +233,17 @@ impl Host {
         Ok(())
     }
 
-    fn load_one(&mut self, dir: &Path) -> Result<LoadedMod> {
+    fn load_one(&mut self, dir: &Path) -> Result<LoadedPlugin> {
         let manifest: Manifest = serde_json::from_str(
             &std::fs::read_to_string(dir.join("manifest.json"))?,
         )
-        .map_err(|e| Error::Mod(format!("manifest.json: {e}")))?;
+        .map_err(|e| Error::Plugin(format!("manifest.json: {e}")))?;
         let problems = manifest.problems();
         if !problems.is_empty() {
-            return Err(Error::Mod(problems.join("; ")));
+            return Err(Error::Plugin(problems.join("; ")));
         }
-        if self.mods.iter().any(|m| m.manifest.id == manifest.id) {
-            return Err(Error::Mod(format!("duplicate mod id '{}'", manifest.id)));
+        if self.plugins.iter().any(|m| m.manifest.id == manifest.id) {
+            return Err(Error::Plugin(format!("duplicate plugin id '{}'", manifest.id)));
         }
         let entry = manifest.entry.clone().or_else(|| {
             dir.join("main.js").is_file().then(|| "main.js".to_string())
@@ -243,29 +251,29 @@ impl Host {
         if let Some(ui) = &manifest.ui
             && !dir.join(ui).is_file()
         {
-            return Err(Error::Mod(format!("ui file '{ui}' not found")));
+            return Err(Error::Plugin(format!("ui file '{ui}' not found")));
         }
         if entry.is_none() && manifest.ui.is_none() {
-            return Err(Error::Mod("mod has neither main.js nor a ui".into()));
+            return Err(Error::Plugin("plugin has neither main.js nor a ui".into()));
         }
         let js = match entry {
             Some(entry) => {
                 let source = std::fs::read_to_string(dir.join(&entry))
-                    .map_err(|e| Error::Mod(format!("{entry}: {e}")))?;
+                    .map_err(|e| Error::Plugin(format!("{entry}: {e}")))?;
                 Some(self.start_js(&manifest, &entry, &source)?)
             }
             None => None,
         };
 
         for (name, select) in &manifest.views {
-            // "file.sql" (a name ending in .sql) reads the SELECT from the mod folder.
+            // "file.sql" (a name ending in .sql) reads the SELECT from the plugin folder.
             let select = if select.trim_end().ends_with(".sql") && !select.contains(char::is_whitespace) {
                 let file = dir.join(select.trim());
                 if !file.starts_with(dir) || select.contains("..") {
-                    return Err(Error::Mod(format!("view '{name}': {select} must be inside the mod folder")));
+                    return Err(Error::Plugin(format!("view '{name}': {select} must be inside the plugin folder")));
                 }
                 std::fs::read_to_string(&file)
-                    .map_err(|e| Error::Mod(format!("view '{name}': {select}: {e}")))?
+                    .map_err(|e| Error::Plugin(format!("view '{name}': {select}: {e}")))?
             } else {
                 select.clone()
             };
@@ -274,10 +282,10 @@ impl Host {
                 .book
                 .borrow_mut()
                 .publish_view(&manifest.view_name(name), select)
-                .map_err(|e| Error::Mod(format!("view '{name}': {e}")))?;
+                .map_err(|e| Error::Plugin(format!("view '{name}': {e}")))?;
         }
 
-        Ok(LoadedMod {
+        Ok(LoadedPlugin {
             manifest,
             dir: dir.to_path_buf(),
             js,
@@ -296,7 +304,7 @@ impl Host {
         }
         let context = Context::full(&runtime)?;
         deadline.set(Instant::now() + CALL_TIMEOUT);
-        let mod_id = manifest.id.clone();
+        let plugin_id = manifest.id.clone();
         let allowed = manifest.permissions.actions.clone();
         let shared = self.shared.clone();
         context.with(|ctx| -> Result<()> {
@@ -312,31 +320,31 @@ impl Host {
             }
             {
                 let s = shared.clone();
-                let id = mod_id.clone();
+                let id = plugin_id.clone();
                 g.set(
                     "__ne_action",
                     Function::new(ctx.clone(), move |name: String, args: String| {
-                        reply(mod_action(&s, &id, &allowed, &name, &args))
+                        reply(plugin_action(&s, &id, &allowed, &name, &args))
                     })?,
                 )?;
             }
             {
                 let s = shared.clone();
-                let id = mod_id.clone();
+                let id = plugin_id.clone();
                 g.set(
                     "__ne_db_get",
                     Function::new(ctx.clone(), move |c: String, k: String| {
-                        reply(s.book.borrow().mod_data_get(&id, &c, &k).map(|v| json!(v)))
+                        reply(s.book.borrow().plugin_data_get(&id, &c, &k).map(|v| json!(v)))
                     })?,
                 )?;
             }
             {
                 let s = shared.clone();
-                let id = mod_id.clone();
+                let id = plugin_id.clone();
                 g.set(
                     "__ne_db_list",
                     Function::new(ctx.clone(), move |c: String| {
-                        reply(s.book.borrow().mod_data_list(&id, &c).map(|rows| {
+                        reply(s.book.borrow().plugin_data_list(&id, &c).map(|rows| {
                             json!(rows
                                 .into_iter()
                                 .map(|(key, value)| json!({ "key": key, "value": value }))
@@ -347,16 +355,16 @@ impl Host {
             }
             {
                 let s = shared.clone();
-                let id = mod_id.clone();
+                let id = plugin_id.clone();
                 g.set(
                     "__ne_db_put",
                     Function::new(ctx.clone(), move |c: String, k: String, v: String| {
                         reply(serde_json::from_str::<Value>(&v).map_err(Into::into).and_then(
                             |value| {
                                 s.apply(
-                                    &s.ctx_for(format!("mod:{id}")),
-                                    Action::ModDataPut {
-                                        mod_id: id.clone(),
+                                    &s.ctx_for(format!("plugin:{id}")),
+                                    Action::PluginDataPut {
+                                        plugin_id: id.clone(),
                                         collection: c,
                                         key: k,
                                         value,
@@ -370,15 +378,15 @@ impl Host {
             }
             {
                 let s = shared.clone();
-                let id = mod_id.clone();
+                let id = plugin_id.clone();
                 g.set(
                     "__ne_db_delete",
                     Function::new(ctx.clone(), move |c: String, k: String| {
                         reply(
                             s.apply(
-                                &s.ctx_for(format!("mod:{id}")),
-                                Action::ModDataDelete {
-                                    mod_id: id.clone(),
+                                &s.ctx_for(format!("plugin:{id}")),
+                                Action::PluginDataDelete {
+                                    plugin_id: id.clone(),
                                     collection: c,
                                     key: k,
                                 },
@@ -390,7 +398,7 @@ impl Host {
             }
             {
                 let s = shared.clone();
-                let id = mod_id.clone();
+                let id = plugin_id.clone();
                 g.set(
                     "__ne_log",
                     Function::new(ctx.clone(), move |msg: String| {
@@ -409,8 +417,8 @@ impl Host {
         })
     }
 
-    pub fn mods(&self) -> impl Iterator<Item = &LoadedMod> {
-        self.mods.iter()
+    pub fn plugins(&self) -> impl Iterator<Item = &LoadedPlugin> {
+        self.plugins.iter()
     }
 
     /// Direct access to the book, e.g. for queries and undo.
@@ -418,22 +426,22 @@ impl Host {
         self.shared.book.borrow_mut()
     }
 
-    /// Apply an action, then let mods react to what happened. Everything
+    /// Apply an action, then let plugins react to what happened. Everything
     /// done in one request shares a group, so it undoes together.
     pub fn apply(&mut self, ctx: Ctx, action: Action) -> Result<Outcome<Applied>> {
         self.request(ctx, |h, ctx| Ok(h.shared.apply(ctx, action)?))
     }
 
-    /// Run a mod command, e.g. the review queue's `approve`.
-    pub fn command(&mut self, ctx: Ctx, mod_id: &str, command: &str, args: Value) -> Result<Outcome<Value>> {
+    /// Run a plugin command, e.g. the review queue's `approve`.
+    pub fn command(&mut self, ctx: Ctx, plugin_id: &str, command: &str, args: Value) -> Result<Outcome<Value>> {
         self.request(ctx, |h, _| {
-            let i = h.find(mod_id)?;
+            let i = h.find(plugin_id)?;
             h.call(i, "command", json!({ "command": command, "args": args }))
         })
     }
 
     /// Run one request: give it a group, deliver the events it causes, and for
-    /// a dry run, roll back everything at the end, mods' reactions included.
+    /// a dry run, roll back everything at the end, plugins' reactions included.
     fn request<T>(&mut self, ctx: Ctx, f: impl FnOnce(&mut Self, &Ctx) -> Result<T>) -> Result<Outcome<T>> {
         let mut ctx = with_group(ctx);
         let preview = std::mem::take(&mut ctx.dry_run);
@@ -454,7 +462,7 @@ impl Host {
         Ok(out)
     }
 
-    /// Parse a file with a parser mod and import the rows into an account.
+    /// Parse a file with a parser plugin and import the rows into an account.
     pub fn import_file(
         &mut self,
         ctx: Ctx,
@@ -466,8 +474,8 @@ impl Host {
     ) -> Result<Outcome<Applied>> {
         self.request(ctx, |h, ctx| {
             let i = h.find(parser)?;
-            if !h.mods[i].manifest.kinds.iter().any(|k| k == "parser") {
-                return Err(Error::Mod(format!("'{parser}' is not a parser mod")));
+            if !h.plugins[i].manifest.kinds.iter().any(|k| k == "parser") {
+                return Err(Error::Plugin(format!("'{parser}' is not a parser plugin")));
             }
             if let Some(o) = options.as_object_mut() {
                 o.insert("account_id".into(), json!(account_id));
@@ -475,7 +483,7 @@ impl Host {
             }
             let rows = h.call(i, "parse", json!({ "text": text, "options": options }))?;
             let rows: Vec<ImportRow> = serde_json::from_value(rows)
-                .map_err(|e| Error::Mod(format!("{parser}: parse() returned bad rows: {e}")))?;
+                .map_err(|e| Error::Plugin(format!("{parser}: parse() returned bad rows: {e}")))?;
             let action = Action::ImportRows {
                 account_id,
                 file_name: file_name.to_string(),
@@ -486,38 +494,38 @@ impl Host {
         })
     }
 
-    /// A read-only query on behalf of a mod (e.g. its UI): views only.
-    pub fn mod_query(&mut self, mod_id: &str, sql: &str) -> Result<Value> {
-        self.find(mod_id)?;
+    /// A read-only query on behalf of a plugin (e.g. its UI): views only.
+    pub fn plugin_query(&mut self, plugin_id: &str, sql: &str) -> Result<Value> {
+        self.find(plugin_id)?;
         let rows = self.shared.book.borrow_mut().query_views_only(sql)?.rows;
         Ok(json!(rows))
     }
 
-    /// An action on behalf of a mod (e.g. its UI), checked against the
-    /// mod's permissions. Mods then react to the events as usual.
-    pub fn mod_action(&mut self, mod_id: &str, action: Action) -> Result<Outcome<Applied>> {
-        self.require(mod_id, action.name())?;
-        self.apply(Ctx::new(format!("mod:{mod_id}")), action)
+    /// An action on behalf of a plugin (e.g. its UI), checked against the
+    /// plugin's permissions. Plugins then react to the events as usual.
+    pub fn plugin_action(&mut self, plugin_id: &str, action: Action) -> Result<Outcome<Applied>> {
+        self.require(plugin_id, action.name())?;
+        self.apply(Ctx::new(format!("plugin:{plugin_id}")), action)
     }
 
-    /// Fail unless `mod_id` is loaded and lists `action` in its permissions.
-    pub fn require(&self, mod_id: &str, action: &str) -> Result<()> {
-        let i = self.find(mod_id)?;
-        if self.mods[i].manifest.permissions.actions.iter().any(|a| a == action) {
+    /// Fail unless `plugin_id` is loaded and lists `action` in its permissions.
+    pub fn require(&self, plugin_id: &str, action: &str) -> Result<()> {
+        let i = self.find(plugin_id)?;
+        if self.plugins[i].manifest.permissions.actions.iter().any(|a| a == action) {
             Ok(())
         } else {
-            Err(Error::Mod(format!(
-                "mod '{mod_id}' has no permission for '{action}'; add it to permissions.actions in manifest.json"
+            Err(Error::Plugin(format!(
+                "plugin '{plugin_id}' has no permission for '{action}'; add it to permissions.actions in manifest.json"
             )))
         }
     }
 
-    /// Names of the commands a mod defines on `mod.commands`.
-    pub fn commands(&self, mod_id: &str) -> Vec<String> {
-        let Some(i) = self.mods.iter().position(|m| m.manifest.id == mod_id) else {
+    /// Names of the commands a plugin defines on `plugin.commands`.
+    pub fn commands(&self, plugin_id: &str) -> Vec<String> {
+        let Some(i) = self.plugins.iter().position(|m| m.manifest.id == plugin_id) else {
             return Vec::new();
         };
-        if self.mods[i].js.is_none() {
+        if self.plugins[i].js.is_none() {
             return Vec::new();
         }
         self.call(i, "commands", json!({}))
@@ -526,8 +534,8 @@ impl Host {
             .unwrap_or_default()
     }
 
-    pub fn get(&self, mod_id: &str) -> Option<&LoadedMod> {
-        self.mods.iter().find(|m| m.manifest.id == mod_id)
+    pub fn get(&self, plugin_id: &str) -> Option<&LoadedPlugin> {
+        self.plugins.iter().find(|m| m.manifest.id == plugin_id)
     }
 
     fn begin(&mut self, ctx: &Ctx) {
@@ -537,9 +545,9 @@ impl Host {
         self.shared.logs.borrow_mut().clear();
     }
 
-    /// Deliver queued events to subscribed mods until none are left.
+    /// Deliver queued events to subscribed plugins until none are left.
     fn finish<T>(&mut self, result: T) -> Outcome<T> {
-        let mut mod_errors = Vec::new();
+        let mut plugin_errors = Vec::new();
         let mut delivered = 0usize;
         loop {
             let Some(event) = self.shared.queue.borrow_mut().pop_front() else {
@@ -547,21 +555,21 @@ impl Host {
             };
             delivered += 1;
             if delivered > MAX_EVENTS_PER_REQUEST {
-                mod_errors.push(ModProblem {
-                    mod_id: "host".into(),
-                    message: format!("stopped after {MAX_EVENTS_PER_REQUEST} events; mods may be triggering each other"),
+                plugin_errors.push(PluginProblem {
+                    plugin_id: "host".into(),
+                    message: format!("stopped after {MAX_EVENTS_PER_REQUEST} events; plugins may be triggering each other"),
                 });
                 self.shared.queue.borrow_mut().clear();
                 break;
             }
-            for i in 0..self.mods.len() {
-                if !self.mods[i].manifest.events.contains(&event.name) {
+            for i in 0..self.plugins.len() {
+                if !self.plugins[i].manifest.events.contains(&event.name) {
                     continue;
                 }
                 let args = json!({ "name": event.name, "payload": event.payload });
                 if let Err(e) = self.call(i, "onEvent", args) {
-                    mod_errors.push(ModProblem {
-                        mod_id: self.mods[i].manifest.id.clone(),
+                    plugin_errors.push(PluginProblem {
+                        plugin_id: self.plugins[i].manifest.id.clone(),
                         message: e.to_string(),
                     });
                 }
@@ -572,26 +580,29 @@ impl Host {
             result,
             changed: self.shared.writes.get() != self.writes_at_begin,
             dry_run: false,
-            mod_errors,
+            plugin_errors,
             logs: std::mem::take(&mut *self.shared.logs.borrow_mut()),
         }
     }
 
-    fn find(&self, mod_id: &str) -> Result<usize> {
-        self.mods
+    fn find(&self, plugin_id: &str) -> Result<usize> {
+        self.plugins
             .iter()
-            .position(|m| m.manifest.id == mod_id)
-            .ok_or_else(|| match self.problems.iter().find(|p| p.mod_id == mod_id) {
-                Some(p) => Error::Mod(format!("mod '{mod_id}' failed to load: {}", p.message)),
-                None => Error::Mod(format!("no mod named '{mod_id}'")),
+            .position(|m| m.manifest.id == plugin_id)
+            .ok_or_else(|| match self.problems.iter().find(|p| p.plugin_id == plugin_id) {
+                Some(p) => Error::Plugin(format!("plugin '{plugin_id}' failed to load: {}", p.message)),
+                None if self.turned_off.iter().any(|m| m.id == plugin_id) => Error::Plugin(format!(
+                    "plugin '{plugin_id}' is turned off; turn it on with `nestegg plugins on {plugin_id}`"
+                )),
+                None => Error::Plugin(format!("no plugin named '{plugin_id}'")),
             })
     }
 
     fn call(&self, i: usize, entry: &str, args: Value) -> Result<Value> {
-        let m = &self.mods[i];
+        let m = &self.plugins[i];
         let id = &m.manifest.id;
         let Some(js) = &m.js else {
-            return Err(Error::Mod(format!("{id} has no main.js")));
+            return Err(Error::Plugin(format!("{id} has no main.js")));
         };
         js.deadline.set(Instant::now() + CALL_TIMEOUT);
         js.context.with(|ctx| {
@@ -599,9 +610,9 @@ impl Host {
             match f.call::<_, String>((entry, args.to_string())) {
                 Ok(s) => Ok(serde_json::from_str(&s)?),
                 Err(rquickjs::Error::Exception) => {
-                    Err(Error::Mod(format!("{id}: {}", exception_message(&ctx))))
+                    Err(Error::Plugin(format!("{id}: {}", exception_message(&ctx))))
                 }
-                Err(e) => Err(Error::Mod(format!("{id}: {e}"))),
+                Err(e) => Err(Error::Plugin(format!("{id}: {e}"))),
             }
         })
     }
@@ -622,10 +633,10 @@ fn new_group() -> String {
     format!("g{nanos:x}")
 }
 
-fn mod_action(shared: &Shared, mod_id: &str, allowed: &[String], name: &str, args: &str) -> nestegg_core::Result<Value> {
+fn plugin_action(shared: &Shared, plugin_id: &str, allowed: &[String], name: &str, args: &str) -> nestegg_core::Result<Value> {
     if !allowed.iter().any(|a| a == name) {
         return Err(nestegg_core::Error::Invalid(format!(
-            "mod '{mod_id}' has no permission for '{name}'; add it to permissions.actions in manifest.json"
+            "plugin '{plugin_id}' has no permission for '{name}'; add it to permissions.actions in manifest.json"
         )));
     }
     let mut obj: Value = serde_json::from_str(args)?;
@@ -634,7 +645,7 @@ fn mod_action(shared: &Shared, mod_id: &str, allowed: &[String], name: &str, arg
     };
     map.insert("action".into(), json!(name));
     let action: Action = serde_json::from_value(obj)?;
-    Ok(shared.apply(&shared.ctx_for(format!("mod:{mod_id}")), action)?.result)
+    Ok(shared.apply(&shared.ctx_for(format!("plugin:{plugin_id}")), action)?.result)
 }
 
 /// Host functions answer `{"ok": ...}` or `{"error": "..."}`; the prelude
@@ -650,16 +661,16 @@ fn eval(ctx: &rquickjs::Ctx<'_>, source: &str, name: &str) -> Result<()> {
     match ctx.eval::<(), _>(source) {
         Ok(()) => Ok(()),
         Err(rquickjs::Error::Exception) => {
-            Err(Error::Mod(format!("{name}: {}", exception_message(ctx))))
+            Err(Error::Plugin(format!("{name}: {}", exception_message(ctx))))
         }
-        Err(e) => Err(Error::Mod(format!("{name}: {e}"))),
+        Err(e) => Err(Error::Plugin(format!("{name}: {e}"))),
     }
 }
 
-/// Syntax-check the scripts of a mod's page (every `.js` file in its folder
+/// Syntax-check the scripts of a plugin's page (every `.js` file in its folder
 /// other than its `main.js`). Returns "file: error" for each that fails to
 /// compile. Nothing is run.
-pub fn check_page_scripts(m: &LoadedMod) -> Vec<String> {
+pub fn check_page_scripts(m: &LoadedPlugin) -> Vec<String> {
     if m.manifest.ui.is_none() {
         return Vec::new();
     }
@@ -739,4 +750,16 @@ fn exception_message(ctx: &rquickjs::Ctx<'_>) -> String {
     } else {
         format!("{v:?}")
     }
+}
+
+/// A turned-off plugin's manifest, for listing it. Never fails: a manifest
+/// that doesn't parse gives one with only the folder name.
+fn read_manifest_loosely(dir: &Path, id: &str) -> Manifest {
+    std::fs::read_to_string(dir.join("manifest.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Manifest>(&t).ok())
+        .filter(|m| m.id == id)
+        .unwrap_or_else(|| {
+            serde_json::from_value(json!({ "id": id, "name": id })).expect("minimal manifest")
+        })
 }

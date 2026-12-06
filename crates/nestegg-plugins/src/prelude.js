@@ -1,6 +1,6 @@
-// Runs before every mod. Defines `mod` (what the mod exports) and `nestegg`
-// (what the mod can call). Host functions pass JSON strings both ways.
-globalThis.mod = { commands: {} };
+// Runs before every plugin. Defines `plugin` (what the plugin exports) and `nestegg`
+// (what the plugin can call). Host functions pass JSON strings both ways.
+globalThis.plugin = { commands: {} };
 
 const __ne_unwrap = (s) => {
   const r = JSON.parse(s);
@@ -9,12 +9,12 @@ const __ne_unwrap = (s) => {
 };
 
 globalThis.nestegg = Object.freeze({
-  /** Read-only SQL over v_* views and views published by mods. Returns rows. */
+  /** Read-only SQL over v_* views and views published by plugins. Returns rows. */
   query: (sql) => __ne_unwrap(__ne_query(String(sql))),
   /** Call a core action listed in the manifest's permissions. */
   action: (name, args) =>
     __ne_unwrap(__ne_action(String(name), JSON.stringify(args ?? {}))),
-  /** This mod's own documents, grouped in collections. Changes are undoable. */
+  /** This plugin's own documents, grouped in collections. Changes are undoable. */
   db: Object.freeze({
     get: (collection, key) => __ne_unwrap(__ne_db_get(String(collection), String(key))),
     put: (collection, key, value) =>
@@ -31,20 +31,20 @@ globalThis.__ne_call = (fn, argsJson) => {
   const a = JSON.parse(argsJson);
   let r;
   if (fn === "parse") {
-    if (typeof mod.parse !== "function") throw new Error("this mod has no parse()");
-    r = mod.parse(a.text, a.options ?? {});
+    if (typeof plugin.parse !== "function") throw new Error("this plugin has no parse()");
+    r = plugin.parse(a.text, a.options ?? {});
   } else if (fn === "onEvent") {
-    if (typeof mod.onEvent !== "function") throw new Error("this mod has no onEvent()");
-    r = mod.onEvent(a.name, a.payload);
+    if (typeof plugin.onEvent !== "function") throw new Error("this plugin has no onEvent()");
+    r = plugin.onEvent(a.name, a.payload);
   } else if (fn === "command") {
-    const c = mod.commands[a.command];
+    const c = plugin.commands[a.command];
     if (typeof c !== "function") {
-      const known = Object.keys(mod.commands).join(", ") || "none";
+      const known = Object.keys(plugin.commands).join(", ") || "none";
       throw new Error(`unknown command '${a.command}' (commands: ${known})`);
     }
     r = c(a.args ?? {});
   } else if (fn === "commands") {
-    r = Object.keys(mod.commands);
+    r = Object.keys(plugin.commands);
   } else {
     throw new Error(`unknown entry point ${fn}`);
   }

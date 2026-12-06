@@ -1,14 +1,14 @@
 //! Local web server for Nestegg: serves the shell, the UI kit and each
-//! mod's UI, and answers the shell's API calls.
+//! plugin's UI, and answers the shell's API calls.
 //!
 //! Security model:
 //! - Binds to 127.0.0.1 only, and rejects requests whose Host header is not
 //!   localhost (blocks DNS-rebinding attacks from web pages).
 //! - Every API call needs a random token that only the shell page has.
-//! - Mod UIs run in sandboxed iframes with an opaque origin and a strict
+//! - Plugin UIs run in sandboxed iframes with an opaque origin and a strict
 //!   Content-Security-Policy: no network access and no token. They reach the
 //!   book only by messaging the shell, which calls the API on their behalf
-//!   with their mod id, and the host checks that mod's permissions.
+//!   with their plugin id, and the host checks that plugin's permissions.
 
 mod assets;
 mod layout;
@@ -26,7 +26,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use nestegg_core::{Action, Book, Ctx, UndoTarget};
-use nestegg_mods::Host;
+use nestegg_plugins::Host;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, oneshot};
@@ -39,6 +39,8 @@ mod guide;
 pub mod defaults;
 pub mod screenshot;
 pub mod page_errors;
+pub mod plugins;
+pub mod settings;
 pub use guide::{guide, write_agent_files, GuidePaths};
 pub use layout::install_default as install_default_layout;
 
@@ -56,7 +58,7 @@ pub fn check_layout(config_dir: &Path) -> Result<(), String> {
 
 pub struct Config {
     pub book: PathBuf,
-    /// Holds `mods/` and `layouts/`.
+    /// Holds `plugins/` and `layouts/`.
     pub config_dir: PathBuf,
     pub port: u16,
 }
@@ -96,15 +98,22 @@ struct AppState {
 }
 
 impl AppState {
-    fn mods_dir(&self) -> PathBuf {
-        self.config_dir.join("mods")
+    fn plugins_dir(&self) -> PathBuf {
+        self.config_dir.join("plugins")
+    }
+
+    /// Load the plugins again, honouring which are turned off.
+    async fn reload_plugins(&self) -> Result<(), String> {
+        let dir = self.plugins_dir();
+        let off = settings::disabled_plugins(&self.config_dir).map_err(|e| e.to_string())?;
+        self.host.run(move |h| h.reload(&dir, &off).map_err(|e| e.to_string())).await
     }
 
     fn notify(&self, kind: &str) {
         let _ = self.events.send(json!({ "type": kind }).to_string());
     }
 
-    /// Regenerate AGENTS.md in the config folder from the loaded mods.
+    /// Regenerate AGENTS.md in the config folder from the loaded plugins.
     async fn write_guide(&self) {
         let (book, config_dir, port) = (self.book.clone(), self.config_dir.clone(), self.port);
         let text = self
@@ -129,12 +138,11 @@ pub async fn serve(cfg: Config) -> Result<()> {
 /// Serve on an already bound listener; its port wins over `cfg.port`.
 pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Result<()> {
     cfg.port = listener.local_addr()?.port();
-    let mods_dir = cfg.config_dir.join("mods");
-    std::fs::create_dir_all(&mods_dir)
-        .with_context(|| format!("creating {}", mods_dir.display()))?;
     for line in defaults::on_start(&cfg.config_dir)?.changes() {
         eprintln!("{line}");
     }
+    let plugins_dir = cfg.config_dir.join("plugins");
+    let off = settings::disabled_plugins(&cfg.config_dir)?;
     if let Some(dir) = cfg.book.parent()
         && !dir.as_os_str().is_empty()
     {
@@ -145,7 +153,7 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
     let host = {
         // The CLI or an agent changed the book: tell open pages to refresh.
         let events = events.clone();
-        start_host(cfg.book.clone(), mods_dir.clone(), move || {
+        start_host(cfg.book.clone(), plugins_dir.clone(), off, move || {
             let _ = events.send(json!({ "type": "data" }).to_string());
         })?
     };
@@ -169,11 +177,13 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
         .route("/events", get(api_events))
         .route("/undo", post(api_undo))
         .route("/book/currency", post(api_book_currency))
-        .route("/mod/{id}/query", post(api_query))
-        .route("/mod/{id}/action", post(api_action))
-        .route("/mod/{id}/command", post(api_command))
-        .route("/mod/{id}/import", post(api_import))
-        .route("/mod/{id}/error", post(api_page_error))
+        .route("/plugins", get(api_plugins))
+        .route("/plugins/{id}", post(api_plugin_set))
+        .route("/plugin/{id}/query", post(api_query))
+        .route("/plugin/{id}/action", post(api_action))
+        .route("/plugin/{id}/command", post(api_command))
+        .route("/plugin/{id}/import", post(api_import))
+        .route("/plugin/{id}/error", post(api_page_error))
         .layer(middleware::from_fn_with_state(state.clone(), require_token));
 
     let app = Router::new()
@@ -181,7 +191,7 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
         .route("/shell.js", get(|| async { js(assets::SHELL_JS) }))
         .route("/kit/kit.js", get(|| async { js(assets::KIT_JS) }))
         .route("/kit/kit.css", get(|| async { css(assets::KIT_CSS) }))
-        .route("/mods/{id}/{*file}", get(mod_file))
+        .route("/plugins/{id}/{*file}", get(plugin_file))
         .nest("/api", api)
         .layer(middleware::from_fn_with_state(state.clone(), require_local_host))
         .with_state(state);
@@ -195,7 +205,8 @@ const EXTERNAL_POLL: Duration = Duration::from_secs(1);
 
 fn start_host(
     book_path: PathBuf,
-    mods_dir: PathBuf,
+    plugins_dir: PathBuf,
+    off: std::collections::BTreeSet<String>,
     on_external_change: impl Fn() + Send + 'static,
 ) -> Result<HostHandle> {
     let (tx, rx) = std::sync::mpsc::channel::<Job>();
@@ -205,11 +216,11 @@ fn start_host(
         .spawn(move || {
             let host = Book::open(&book_path)
                 .map_err(|e| format!("opening book {}: {e}", book_path.display()))
-                .and_then(|book| Host::load(book, &mods_dir).map_err(|e| e.to_string()));
+                .and_then(|book| Host::load(book, &plugins_dir, &off).map_err(|e| e.to_string()));
             let mut host = match host {
                 Ok(h) => {
                     for p in &h.problems {
-                        eprintln!("warning: mod '{}' did not load: {}", p.mod_id, p.message);
+                        eprintln!("warning: plugin '{}' did not load: {}", p.plugin_id, p.message);
                     }
                     let _ = ready_tx.send(Ok(()));
                     h
@@ -242,7 +253,7 @@ fn start_host(
     Ok(HostHandle(tx))
 }
 
-/// Reload mods and layouts when files in the config folder change, then
+/// Reload plugins and layouts when files in the config folder change, then
 /// tell the shell to refresh.
 fn watch_config(state: AppState) -> Result<notify::RecommendedWatcher> {
     use notify::Watcher;
@@ -263,10 +274,8 @@ fn watch_config(state: AppState) -> Result<notify::RecommendedWatcher> {
             // Editors write files in several steps; wait for them to settle.
             tokio::time::sleep(Duration::from_millis(250)).await;
             while rx.try_recv().is_ok() {}
-            let dir = state.mods_dir();
-            let result = state.host.run(move |h| h.reload(&dir).map_err(|e| e.to_string())).await;
-            if let Err(e) = result {
-                eprintln!("reloading mods failed: {e}");
+            if let Err(e) = state.reload_plugins().await {
+                eprintln!("reloading plugins failed: {e}");
             }
             state.layout.lock().unwrap().reload(&state.config_dir);
             state.write_guide().await;
@@ -328,7 +337,7 @@ fn js(body: &'static str) -> Response {
         .into_response()
 }
 
-/// Load a page's scripts in CORS mode (see `mod_file`) unless it says
+/// Load a page's scripts in CORS mode (see `plugin_file`) unless it says
 /// otherwise.
 fn cors_scripts(html: &str) -> String {
     let mut out = String::with_capacity(html.len() + 64);
@@ -366,14 +375,14 @@ async fn shell(State(s): State<AppState>) -> Response {
     res
 }
 
-/// Serve a file from a mod's folder, sandboxed: an opaque origin (so no
+/// Serve a file from a plugin's folder, sandboxed: an opaque origin (so no
 /// cookies, storage or token), scripts and styles only from this server, and
 /// no network connections at all.
-async fn mod_file(
+async fn plugin_file(
     State(s): State<AppState>,
     UrlPath((id, file)): UrlPath<(String, String)>,
 ) -> Response {
-    let dir = s.mods_dir().join(&id);
+    let dir = s.plugins_dir().join(&id);
     let path = dir.join(&file);
     let (Ok(dir), Ok(path)) = (dir.canonicalize(), path.canonicalize()) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -409,7 +418,7 @@ async fn mod_file(
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    // Mod pages have an opaque ("null") origin. Allowing it lets their
+    // Plugin pages have an opaque ("null") origin. Allowing it lets their
     // scripts load in CORS mode, so error reports carry real messages
     // instead of "Script error.".
     h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("null"));
@@ -436,11 +445,11 @@ fn bad(e: impl ToString) -> ApiError {
 type ApiResult = Result<Json<Value>, ApiError>;
 
 async fn api_state(State(s): State<AppState>) -> ApiResult {
-    let (views, problems, book) = s
+    let (views, problems, book, off) = s
         .host
         .run(|h| {
             let views: Vec<Value> = h
-                .mods()
+                .plugins()
                 .filter_map(|m| {
                     m.manifest.ui.as_ref().map(|ui| {
                         json!({ "id": m.manifest.id, "name": m.manifest.name, "ui": ui })
@@ -452,7 +461,8 @@ async fn api_state(State(s): State<AppState>) -> ApiResult {
                 "currency": book.currency().ok(),
                 "needs_currency": book.needs_currency().unwrap_or(false),
             });
-            (views, json!(h.problems), book)
+            let off: Vec<Value> = h.turned_off.iter().map(|m| json!({ "id": m.id, "name": m.name })).collect();
+            (views, json!(h.problems), book, off)
         })
         .await;
     let layout = s.layout.lock().unwrap();
@@ -462,7 +472,38 @@ async fn api_state(State(s): State<AppState>) -> ApiResult {
         "views": views,
         "problems": problems,
         "book": book,
+        "turned_off": off,
     })))
+}
+
+async fn api_plugins(State(s): State<AppState>) -> ApiResult {
+    let dir = s.plugins_dir();
+    let list = s.host.run(move |h| plugins::list(h, &dir)).await;
+    Ok(Json(json!({ "plugins": list })))
+}
+
+#[derive(Deserialize)]
+struct PluginSetBody {
+    on: bool,
+}
+
+/// Turn a plugin on or off from the Plugins pane. The setting lives in
+/// settings.json; plugins reload right away so the pane shows the result.
+async fn api_plugin_set(
+    State(s): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Json(b): Json<PluginSetBody>,
+) -> ApiResult {
+    if !s.plugins_dir().join(&id).join("manifest.json").is_file() {
+        return Err(bad(format!("no plugin '{id}'")));
+    }
+    let changed = settings::set_plugin_enabled(&s.config_dir, &id, b.on).map_err(bad)?;
+    if changed {
+        s.reload_plugins().await.map_err(bad)?;
+        s.write_guide().await;
+        s.notify("reload");
+    }
+    api_plugins(State(s)).await
 }
 
 #[derive(Deserialize)]
@@ -471,7 +512,7 @@ struct CurrencyBody {
 }
 
 /// The first-run prompt: the person sets the book's currency themselves, so
-/// it goes through as the user rather than a mod.
+/// it goes through as the user rather than a plugin.
 async fn api_book_currency(State(s): State<AppState>, Json(b): Json<CurrencyBody>) -> ApiResult {
     let out = s
         .host
@@ -516,7 +557,7 @@ async fn api_query(
 ) -> ApiResult {
     let rows = s
         .host
-        .run(move |h| h.mod_query(&id, &b.sql))
+        .run(move |h| h.plugin_query(&id, &b.sql))
         .await
         .map_err(bad)?;
     Ok(Json(rows))
@@ -542,7 +583,7 @@ async fn api_action(
     let action: Action = serde_json::from_value(obj).map_err(bad)?;
     let out = s
         .host
-        .run(move |h| h.mod_action(&id, action).map(|o| json!(o)))
+        .run(move |h| h.plugin_action(&id, action).map(|o| json!(o)))
         .await
         .map_err(bad)?;
     s.notify("data");
@@ -565,7 +606,7 @@ async fn api_command(
     let out = s
         .host
         .run(move |h| {
-            h.command(Ctx::new(format!("mod:{id}")), &id, &b.command, args)
+            h.command(Ctx::new(format!("plugin:{id}")), &id, &b.command, args)
                 .map(|o| json!(o))
         })
         .await
@@ -593,7 +634,7 @@ async fn api_page_error(
         move |h| h.get(&id).is_some()
     });
     if !known.await {
-        return Err(bad(format!("no mod '{id}'")));
+        return Err(bad(format!("no plugin '{id}'")));
     }
     eprintln!("page error in {id}: {}", b.message);
     page_errors::record(&s.book, &id, &b.message).map_err(bad)?;
@@ -629,7 +670,7 @@ async fn api_import(
                 options["mapping"] = m;
             }
             h.import_file(
-                Ctx::new(format!("mod:{id}")),
+                Ctx::new(format!("plugin:{id}")),
                 b.account_id,
                 &b.parser,
                 &b.file_name,

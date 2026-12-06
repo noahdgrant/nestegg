@@ -1,14 +1,14 @@
-// Nestegg UI kit for mod pages. Load it before your own script:
+// Nestegg UI kit for plugin pages. Load it before your own script:
 //   <link rel="stylesheet" href="/kit/kit.css">
 //   <script src="/kit/kit.js"></script>
 //
-// Mod pages run sandboxed with no network access. Everything goes through
-// `nestegg`, which asks the shell, which asks the server with this mod's
+// Plugin pages run sandboxed with no network access. Everything goes through
+// `nestegg`, which asks the shell, which asks the server with this plugin's
 // permissions:
 //   await nestegg.ready
 //   nestegg.query(sql)                 rows from v_* / published / i_* views
 //   nestegg.action(name, args)         actions listed in the manifest
-//   nestegg.command(name, args)        this mod's own main.js commands
+//   nestegg.command(name, args)        this plugin's own main.js commands
 //   nestegg.importFile({account_id, file_name, text, mapping?, parser?})
 //                                      needs "import.rows" permission
 //   nestegg.state.get/set/on(key)      state shared by every region on the

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use nestegg_mods::install_defaults;
+use nestegg_plugins::install_defaults;
 use nestegg_core::Book;
 use nestegg_server::screenshot::{find_browser, parse_steps, screenshot, Options, Theme};
 use serde_json::json;
@@ -26,7 +26,7 @@ async fn steps_drive_the_page_without_touching_the_real_book() {
     }
     let dir = std::env::temp_dir().join(format!("nestegg-steps-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    install_defaults(&dir.join("config/mods")).unwrap();
+    install_defaults(&dir.join("config/plugins")).unwrap();
     install_default_layout(&dir.join("config")).unwrap();
     drop(Book::open(dir.join("book.sqlite")).unwrap());
     let cfg = || Config { book: dir.join("book.sqlite"), config_dir: dir.join("config"), port: 0 };
@@ -44,7 +44,7 @@ async fn steps_drive_the_page_without_touching_the_real_book() {
     let steps = parse_steps(&json!([
         {"click": "Add account or category"},
         {"fill": {"text": "Account name", "value": "Savings"}},
-        {"click": "Add", "mod": "accounts-sidebar"},
+        {"click": "Add", "plugin": "accounts-sidebar"},
         {"shot": "added"}
     ]))
     .unwrap();
@@ -74,7 +74,7 @@ async fn screenshots_a_layout_page_when_a_browser_is_available() {
     }
     let dir = std::env::temp_dir().join(format!("nestegg-shot-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    install_defaults(&dir.join("config/mods")).unwrap();
+    install_defaults(&dir.join("config/plugins")).unwrap();
     install_default_layout(&dir.join("config")).unwrap();
     let cfg = Config { book: dir.join("book.sqlite"), config_dir: dir.join("config"), port: 0 };
     let opts = Options {
@@ -113,17 +113,17 @@ async fn screenshots_a_layout_page_when_a_browser_is_available() {
 #[tokio::test]
 async fn budget_and_spending_pages_render_with_data_and_after_a_change() {
     use nestegg_core::{Action, Ctx};
-    use nestegg_mods::Host;
+    use nestegg_plugins::Host;
     if find_browser().is_err() {
         eprintln!("skipped: no browser found");
         return;
     }
     let dir = std::env::temp_dir().join(format!("nestegg-budget-shot-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    install_defaults(&dir.join("config/mods")).unwrap();
+    install_defaults(&dir.join("config/plugins")).unwrap();
     install_default_layout(&dir.join("config")).unwrap();
     {
-        let mut host = Host::load(Book::open(dir.join("book.sqlite")).unwrap(), &dir.join("config/mods")).unwrap();
+        let mut host = Host::load(Book::open(dir.join("book.sqlite")).unwrap(), &dir.join("config/plugins"), &Default::default()).unwrap();
         let mut act = |v: serde_json::Value| -> i64 {
             let a: Action = serde_json::from_value(v).unwrap();
             host.apply(Ctx::user(), a).unwrap().result.result["id"].as_i64().unwrap_or(0)
@@ -152,7 +152,7 @@ async fn budget_and_spending_pages_render_with_data_and_after_a_change() {
     assert!(shot.overflow.is_empty(), "{:?}", shot.overflow);
     assert_eq!(shot.steps.len(), 1, "{:?}", shot.steps);
 
-    let steps = parse_steps(&json!([{"click": "Groceries", "mod": "spending-chart"}, {"shot": "hidden"}])).unwrap();
+    let steps = parse_steps(&json!([{"click": "Groceries", "plugin": "spending-chart"}, {"shot": "hidden"}])).unwrap();
     let shot = screenshot(cfg(), opts("spending", steps)).await.unwrap();
     assert!(shot.page_errors.is_empty(), "{:?}", shot.page_errors);
     assert!(shot.overflow.is_empty(), "{:?}", shot.overflow);

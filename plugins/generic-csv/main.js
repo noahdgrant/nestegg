@@ -108,7 +108,7 @@ function toDate(raw, format, where) {
   return iso;
 }
 
-mod.parse = (text, options) => {
+plugin.parse = (text, options) => {
   const accountKey = String(options.account_id);
   let mapping = options.mapping;
   const lines = parseCsv(text);

@@ -1,16 +1,16 @@
 use std::path::PathBuf;
 
 use nestegg_core::{Action, Book};
-use nestegg_mods::{install_defaults, Host};
+use nestegg_plugins::{install_defaults, Host};
 use nestegg_server::{guide, write_agent_files, GuidePaths};
 
 #[test]
 fn guide_covers_this_install_and_agent_files_are_written_once() {
     let dir = std::env::temp_dir().join(format!("nestegg-guide-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let mods = dir.join("mods");
-    install_defaults(&mods).unwrap();
-    let host = Host::load(Book::open_in_memory().unwrap(), &mods).unwrap();
+    let plugins = dir.join("plugins");
+    install_defaults(&plugins).unwrap();
+    let host = Host::load(Book::open_in_memory().unwrap(), &plugins, &Default::default()).unwrap();
     let book = PathBuf::from("/books/home.sqlite");
     let text = guide(&host, &GuidePaths { book: &book, config_dir: &dir, port: 7420 });
 
@@ -19,13 +19,13 @@ fn guide_covers_this_install_and_agent_files_are_written_once() {
     for name in Action::NAMES {
         assert!(text.contains(&format!("nestegg action {name} '")), "{name}");
     }
-    for m in host.mods() {
+    for m in host.plugins() {
         assert!(text.contains(&format!("(`{}`)", m.manifest.id)), "{}", m.manifest.id);
     }
     assert!(text.contains("| `v_transactions` | transaction_id, date,"));
     assert!(text.contains("| `i_suggestions` | source,"));
     assert!(text.contains("  - `approve_all`: {min_confidence?"));
-    assert!(text.contains("- Folder: `mods/register/`"));
+    assert!(text.contains("- Folder: `plugins/register/`"));
 
     write_agent_files(&dir, &text).unwrap();
     let agents = dir.join("AGENTS.md");

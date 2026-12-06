@@ -7,7 +7,7 @@
 SELECT month, category_id, kind, value, income_base, base_cents, amount_cents FROM (
   WITH RECURSIVE
     doc AS (
-      SELECT collection, key, value_json AS v FROM mod_data WHERE mod_id = 'budget'
+      SELECT collection, key, value_json AS v FROM plugin_data WHERE plugin_id = 'budget'
     ),
     bounds AS (
       SELECT

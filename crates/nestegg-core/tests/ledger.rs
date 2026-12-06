@@ -304,3 +304,43 @@ fn all_or_nothing_rolls_back_on_error_or_dry_run() {
     book.all_or_nothing(true, |b| create(b, "A")).unwrap();
     assert_eq!(n(&book), 2);
 }
+
+/// A book from when plugins were called mods: its data and undo log still work.
+#[test]
+fn a_book_from_before_plugins_were_renamed_keeps_its_plugin_data_and_undo() {
+    let path = std::env::temp_dir().join(format!("nestegg-v5-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    {
+        let mut b = Book::open(&path).unwrap();
+        let ctx = Ctx::new("plugin:budget");
+        for (key, n) in [("a", 1), ("b", 2)] {
+            let action: Action = serde_json::from_value(json!({"action": "plugin.data.put",
+                "plugin_id": "budget", "collection": "c", "key": key, "value": n})).unwrap();
+            b.apply(&ctx, action).unwrap();
+        }
+    }
+    // Put it back the way schema V5 stored it.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        r#"ALTER TABLE plugin_data RENAME COLUMN plugin_id TO mod_id;
+           ALTER TABLE plugin_data RENAME TO mod_data;
+           UPDATE changes SET actor = 'mod:budget', action = 'mod.data.put',
+               args_json = replace(args_json, '"plugin_id":', '"mod_id":'),
+               inverse_json = replace(replace(inverse_json, 'restore_plugin_data', 'restore_mod_data'), '"plugin_id":', '"mod_id":');
+           PRAGMA user_version = 5;"#,
+    )
+    .unwrap();
+    drop(conn);
+
+    let mut b = Book::open(&path).unwrap();
+    assert_eq!(b.plugin_data_get("budget", "c", "b").unwrap(), Some(json!(2)));
+    let log = b.changes(10).unwrap();
+    assert_eq!(log[0].actor, "plugin:budget");
+    assert_eq!(log[0].action, "plugin.data.put");
+    assert_eq!(log[0].args["plugin_id"], "budget");
+    b.undo(&Ctx::user(), UndoTarget::Last).unwrap();
+    assert_eq!(b.plugin_data_get("budget", "c", "b").unwrap(), None);
+    assert_eq!(b.plugin_data_get("budget", "c", "a").unwrap(), Some(json!(1)));
+    drop(b);
+    let _ = std::fs::remove_file(&path);
+}

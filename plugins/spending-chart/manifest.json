@@ -2,7 +2,7 @@
   "id": "spending-chart",
   "name": "Spending chart",
   "version": "0.1.0",
-  "description": "Monthly spending by category as stacked bars, with each month's total budget when a budget mod provides one.",
+  "description": "Monthly spending by category as stacked bars, with each month's total budget when a budget plugin provides one.",
   "kinds": [
     "view"
   ],

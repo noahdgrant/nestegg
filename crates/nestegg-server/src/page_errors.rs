@@ -1,4 +1,4 @@
-//! Uncaught errors from mod pages, kept in a small log next to the book so
+//! Uncaught errors from plugin pages, kept in a small log next to the book so
 //! `nestegg check` can show them to agents.
 
 use std::io::Write as _;
@@ -13,8 +13,8 @@ const KEEP: usize = 200;
 pub struct PageError {
     /// Seconds since the Unix epoch.
     pub at: f64,
-    #[serde(rename = "mod")]
-    pub mod_id: String,
+    #[serde(rename = "plugin")]
+    pub plugin_id: String,
     pub message: String,
 }
 
@@ -22,11 +22,11 @@ pub fn log_path(book: &Path) -> PathBuf {
     book.with_file_name("page-errors.jsonl")
 }
 
-pub(crate) fn record(book: &Path, mod_id: &str, message: &str) -> std::io::Result<()> {
+pub(crate) fn record(book: &Path, plugin_id: &str, message: &str) -> std::io::Result<()> {
     let path = log_path(book);
     let entry = PageError {
         at: now(),
-        mod_id: mod_id.to_string(),
+        plugin_id: plugin_id.to_string(),
         message: message.chars().take(2000).collect(),
     };
     let mut entries = read(&path);
@@ -45,13 +45,13 @@ pub(crate) fn record(book: &Path, mod_id: &str, message: &str) -> std::io::Resul
     writeln!(f, "{}", serde_json::to_string(&entry)?)
 }
 
-/// Errors from `mod_dir`'s page that happened after its files last changed,
+/// Errors from `plugin_dir`'s page that happened after its files last changed,
 /// newest last. Errors from before an edit are assumed fixed by it.
-pub fn current(book: &Path, mod_id: &str, mod_dir: &Path) -> Vec<PageError> {
-    let since = newest_mtime(mod_dir);
+pub fn current(book: &Path, plugin_id: &str, plugin_dir: &Path) -> Vec<PageError> {
+    let since = newest_mtime(plugin_dir);
     read(&log_path(book))
         .into_iter()
-        .filter(|e| e.mod_id == mod_id && e.at > since)
+        .filter(|e| e.plugin_id == plugin_id && e.at > since)
         .collect()
 }
 

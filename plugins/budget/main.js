@@ -37,7 +37,7 @@ function target(kind, value) {
   throw new Error(`kind must be "percent" or "fixed", got ${JSON.stringify(kind)}`);
 }
 
-mod.commands.set_target = ({ category_id, kind, value, month }) => {
+plugin.commands.set_target = ({ category_id, kind, value, month }) => {
   const c = category(category_id);
   const t = target(kind, value);
   if (month === undefined || month === null) {
@@ -49,7 +49,7 @@ mod.commands.set_target = ({ category_id, kind, value, month }) => {
   return { category: c.name, ...t, month: month ?? "every month" };
 };
 
-mod.commands.clear_target = ({ category_id, month }) => {
+plugin.commands.clear_target = ({ category_id, month }) => {
   const c = category(category_id);
   const [collection, key] =
     month === undefined || month === null ? ["targets", String(c.id)] : ["overrides", `${checkMonth(month)}:${c.id}`];
@@ -57,7 +57,7 @@ mod.commands.clear_target = ({ category_id, month }) => {
   return { category: c.name, cleared: month ?? "every month" };
 };
 
-mod.commands.set_income = ({ month = "default", base, planned_cents }) => {
+plugin.commands.set_income = ({ month = "default", base, planned_cents }) => {
   const key = month === "default" ? "default" : checkMonth(month);
   if (!BASES.includes(base)) throw new Error(`base must be one of ${BASES.join(", ")}, got ${JSON.stringify(base)}`);
   const value = { base };
@@ -70,13 +70,13 @@ mod.commands.set_income = ({ month = "default", base, planned_cents }) => {
   return { month: key, ...value };
 };
 
-mod.commands.clear_income = ({ month }) => {
+plugin.commands.clear_income = ({ month }) => {
   const key = checkMonth(month);
   if (nestegg.db.get("income", key)) nestegg.db.delete("income", key);
   return { month: key, cleared: true };
 };
 
-mod.commands.summary = ({ month }) => {
+plugin.commands.summary = ({ month }) => {
   month = checkMonth(month);
   const rows = nestegg.query(`
     SELECT a.id AS category_id, a.name, a.path, a.system_key,

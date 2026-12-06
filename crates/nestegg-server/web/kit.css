@@ -1,5 +1,5 @@
-/* Nestegg UI kit: shared look for the shell and mod pages.
-   Mods can restyle anything; change the tokens first. */
+/* Nestegg UI kit: shared look for the shell and plugin pages.
+   Plugins can restyle anything; change the tokens first. */
 :root {
   --bg: #f6f5f1;
   --surface: #ffffff;
@@ -157,6 +157,45 @@ body.shell { background: var(--bg); height: 100vh; display: flex; flex-direction
 .setup p { margin: 0 0 12px; }
 .setup label { display: flex; margin-bottom: 12px; }
 .setup .setup-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.pane {
+  margin: 0 0 0 auto; height: 100vh; max-height: 100vh; width: min(440px, 100vw);
+  border: 0; border-left: 1px solid var(--border); background: var(--surface); color: var(--text);
+  padding: 0; overflow: auto;
+}
+.pane-body { padding: 0 20px 20px; }
+.pane::backdrop { background: rgb(0 0 0 / 0.25); }
+.pane-head {
+  position: sticky; top: 0; background: var(--surface); display: flex; align-items: center;
+  justify-content: space-between; padding: 14px 0 8px;
+}
+.pane-head h2 { margin: 0; font-size: 18px; }
+.plugin-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.plugin-list li { padding: 12px 0; border-top: 1px solid var(--border); }
+.plugin-top { display: flex; align-items: center; gap: 8px; }
+.plugin-top .name { font-weight: 600; }
+.plugin-top .switch { margin-left: auto; }
+.plugin-list p { margin: 4px 0 0; }
+.plugin-list .meta { font-size: 12px; color: var(--muted); }
+.plugin-list .off .name, .plugin-list .off p:not(.meta) { color: var(--muted); }
+.plugin-list pre { white-space: pre-wrap; font: 12px/1.5 var(--mono); color: var(--negative); margin: 6px 0 0; }
+.plugin-list .warning { font-size: 12px; color: var(--warning-text); background: var(--warning-bg); padding: 4px 8px; border-radius: var(--radius); }
+.tag {
+  font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--surface-2); color: var(--muted);
+}
+.tag.failed { background: var(--negative); color: #fff; }
+.switch {
+  appearance: none; width: 36px; height: 20px; border-radius: 999px; background: var(--border);
+  position: relative; cursor: pointer; flex: none; border: 0; padding: 0; transition: background 0.15s;
+}
+.switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 0.3); transition: left 0.15s;
+}
+.switch:checked { background: var(--accent); }
+.switch:checked::after { left: 18px; }
+.switch:disabled { opacity: 0.5; cursor: progress; }
+.off-card { padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.off-card h2 { margin: 0; font-size: 16px; }
 #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
 .toast {
   padding: 10px 14px; border-radius: var(--radius); background: var(--text); color: var(--surface);

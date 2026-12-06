@@ -1017,7 +1017,7 @@ dependencies = [
  "clap",
  "nestegg-core",
  "nestegg-gnucash",
- "nestegg-mods",
+ "nestegg-plugins",
  "nestegg-server",
  "serde",
  "serde_json",
@@ -1048,7 +1048,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nestegg-mods"
+name = "nestegg-plugins"
 version = "0.1.0"
 dependencies = [
  "nestegg-core",
@@ -1068,7 +1068,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "nestegg-core",
- "nestegg-mods",
+ "nestegg-plugins",
  "notify",
  "serde",
  "serde_json",

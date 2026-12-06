@@ -45,7 +45,7 @@ pub enum Step {
 /// - `{"state": {"account_id": 2}}`: shared page state, as a sidebar sets it
 /// - `{"wait": 500}`, `{"shot": "rent-hidden"}`
 ///
-/// `click` and `fill` take `"mod": "<id>"` to pick a region; otherwise the
+/// `click` and `fill` take `"plugin": "<id>"` to pick a region; otherwise the
 /// first region with a match is used.
 pub fn parse_steps(v: &serde_json::Value) -> Result<Vec<Step>> {
     let items = v.as_array().ok_or_else(|| anyhow!("steps must be a JSON array"))?;
@@ -135,7 +135,7 @@ pub async fn screenshot(cfg: Config, opts: Options) -> Result<Shot> {
     server.abort();
     let page_errors: Vec<String> = page_errors::all(&book)
         .into_iter()
-        .map(|e| format!("{}: {}", e.mod_id, e.message))
+        .map(|e| format!("{}: {}", e.plugin_id, e.message))
         .collect();
     let _ = std::fs::remove_dir_all(&work);
     let captured = result?;

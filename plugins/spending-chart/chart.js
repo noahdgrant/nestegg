@@ -37,7 +37,7 @@ async function load() {
     FROM v_postings p JOIN v_accounts a ON a.id = p.account_id
     WHERE p.account_kind = 'expense'
     GROUP BY 1, 2 ORDER BY 1`);
-  // Several budget mods could provide amounts; take the largest per category.
+  // Several budget plugins could provide amounts; take the largest per category.
   const budgets = await nestegg.query(`
     SELECT month, SUM(amount_cents) AS cents FROM (
       SELECT month, category_id, MAX(amount_cents) AS amount_cents FROM i_budget_amounts GROUP BY 1, 2

@@ -125,30 +125,30 @@ fn set_category_refuses_splits() {
 }
 
 #[test]
-fn mod_data_put_and_delete_are_undoable() {
+fn plugin_data_put_and_delete_are_undoable() {
     let (mut b, _, _) = setup();
-    apply(&mut b, json!({"action": "mod.data.put", "mod_id": "m", "collection": "c", "key": "k", "value": {"a": 1}}));
-    apply(&mut b, json!({"action": "mod.data.put", "mod_id": "m", "collection": "c", "key": "k", "value": {"a": 2}}));
-    assert_eq!(b.mod_data_get("m", "c", "k").unwrap(), Some(json!({"a": 2})));
+    apply(&mut b, json!({"action": "plugin.data.put", "plugin_id": "m", "collection": "c", "key": "k", "value": {"a": 1}}));
+    apply(&mut b, json!({"action": "plugin.data.put", "plugin_id": "m", "collection": "c", "key": "k", "value": {"a": 2}}));
+    assert_eq!(b.plugin_data_get("m", "c", "k").unwrap(), Some(json!({"a": 2})));
     b.undo(&Ctx::user(), UndoTarget::Last).unwrap();
-    assert_eq!(b.mod_data_get("m", "c", "k").unwrap(), Some(json!({"a": 1})));
-    apply(&mut b, json!({"action": "mod.data.delete", "mod_id": "m", "collection": "c", "key": "k"}));
-    assert_eq!(b.mod_data_get("m", "c", "k").unwrap(), None);
+    assert_eq!(b.plugin_data_get("m", "c", "k").unwrap(), Some(json!({"a": 1})));
+    apply(&mut b, json!({"action": "plugin.data.delete", "plugin_id": "m", "collection": "c", "key": "k"}));
+    assert_eq!(b.plugin_data_get("m", "c", "k").unwrap(), None);
     b.undo(&Ctx::user(), UndoTarget::Last).unwrap();
-    assert_eq!(b.mod_data_list("m", "c").unwrap().len(), 1);
+    assert_eq!(b.plugin_data_list("m", "c").unwrap().len(), 1);
 }
 
 #[test]
-fn mods_can_read_views_but_not_tables() {
+fn plugins_can_read_views_but_not_tables() {
     let (mut b, _, _) = setup();
     let r = b.query_views_only("SELECT * FROM v_accounts"); assert!(r.is_ok(), "{:?}", r.err());
     assert!(b.query_views_only("SELECT * FROM accounts").is_err());
-    assert!(b.query_views_only("SELECT * FROM mod_data").is_err());
+    assert!(b.query_views_only("SELECT * FROM plugin_data").is_err());
 
-    apply(&mut b, json!({"action": "mod.data.put", "mod_id": "m", "collection": "c", "key": "k", "value": {"a": 7}}));
+    apply(&mut b, json!({"action": "plugin.data.put", "plugin_id": "m", "collection": "c", "key": "k", "value": {"a": 7}}));
     b.publish_view(
         "m_things",
-        "SELECT key, json_extract(value_json, '$.a') AS a FROM mod_data WHERE mod_id = 'm' AND collection = 'c'",
+        "SELECT key, json_extract(value_json, '$.a') AS a FROM plugin_data WHERE plugin_id = 'm' AND collection = 'c'",
     )
     .unwrap();
     let rows = b.query_views_only("SELECT a FROM m_things").unwrap().rows;

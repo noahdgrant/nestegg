@@ -1,11 +1,11 @@
 # Nestegg
 
-Household finance app built from a small, correct core plus mods. The app ships a simple default UI,
+Household finance app built from a small, correct core plus plugins. The app ships a simple default UI,
 and you ask an AI agent to customize the rest: layouts, views, charts, classifiers, budgeting.
 
-- **Core (Rust):** postings ledger, CSV import staging with de-duplication, events, mod storage,
+- **Core (Rust):** postings ledger, CSV import staging with de-duplication, events, plugin storage,
   typed actions with an undo log, read-only query views. SQLite storage.
-- **Mods (JavaScript, sandboxed):** everything else, including the CSV parser, the import review queue,
+- **Plugins (JavaScript, sandboxed):** everything else, including the CSV parser, the import review queue,
   the category classifier and budgeting. Installed by default, replaceable.
 - **Agent access:** Claude, Codex or another coding agent drives the `nestegg` CLI, taught by a skill
   and a guide generated from your install. An MCP server for chat-only apps comes later.
@@ -27,21 +27,21 @@ Working today (milestones 1 to 6):
   Rates come from transfers between currencies and `price.set`; reports and totals are in the
   book's currency.
 - Every change is logged with its inverse. Undo works on the last change, one change, or a group.
-  Each CLI command is one group, so undoing an import also undoes what mods did in reaction.
+  Each CLI command is one group, so undoing an import also undoes what plugins did in reaction.
 - CSV import with duplicate detection (bank id when present, otherwise date + amount + payee +
   position among identical rows in the file).
-- Mods in `~/.config/nestegg/mods`, each in its own QuickJS sandbox with a 64 MB memory limit and a
+- Plugins in `~/.config/nestegg/plugins`, each in its own QuickJS sandbox with a 64 MB memory limit and a
   5 second time limit per call. No file, network or process access.
-- Default mods: `generic-csv` (column mapping saved per account), `history-classifier` (suggests
+- Default plugins: `generic-csv` (column mapping saved per account), `history-classifier` (suggests
   categories from past choices), `import-review` (queue of imported transactions to approve, with a
   page to import files), `accounts-sidebar`, `register`, `budget` (a monthly target per category,
   either a percent of income or a fixed amount, with one-month overrides) and `spending-chart`
   (stacked monthly spending by category against the budget).
-- Web UI (`nestegg serve`): pages built from `layouts/main.json`, each region a mod's page in a
-  sandboxed iframe. Editing a mod or the layout reloads the browser; a broken layout keeps the last
+- Web UI (`nestegg serve`): pages built from `layouts/main.json`, each region a plugin's page in a
+  sandboxed iframe. Editing a plugin or the layout reloads the browser; a broken layout keeps the last
   good one and shows the error. Changes made from the CLI show up in the open app within a second.
-- Agent access: `nestegg skill install`, `nestegg guide`, dry runs that include what mods would do,
-  `nestegg check` reporting mod, layout and page-script errors (including errors pages hit in the
+- Agent access: `nestegg skill install`, `nestegg guide`, dry runs that include what plugins would do,
+  `nestegg check` reporting plugin, layout and page-script errors (including errors pages hit in the
   app), and `nestegg screenshot <page>` so agents can see the pages they build.
 
 ## Let an agent change it
@@ -53,7 +53,7 @@ nestegg skill install    # ~/.claude/skills/nestegg and ~/.agents/skills/nestegg
 Then ask Claude or Codex, from any folder, things like "categorize last month's imports" or "add a
 page with my spending by category". The skill teaches the agent the workflow: read `nestegg guide`,
 preview with `--dry-run`, group its changes so one `nestegg undo --undo-group <id>` reverts them, run
-`nestegg check` after editing mods, look at the pages it changed with `nestegg screenshot`, and tell
+`nestegg check` after editing plugins, look at the pages it changed with `nestegg screenshot`, and tell
 you what it changed.
 
 `nestegg screenshot` renders a page in light and dark with a browser you already have (Chrome,
@@ -62,7 +62,7 @@ the page after clicks and form entries; they run on a temporary copy of the book
 Playwright download in `~/.cache/ms-playwright` also works.
 
 `nestegg guide` is generated from your install: paths, every action with an example, every view with
-its columns, the installed mods with their commands, and how to write mods, pages and layouts. The app
+its columns, the installed plugins with their commands, and how to write plugins, pages and layouts. The app
 also writes it to `~/.config/nestegg/AGENTS.md` (with a `CLAUDE.md` that includes it) for agents
 started in that folder. Its fixed text is [crates/nestegg-server/guide.md](crates/nestegg-server/guide.md);
 the skill is [skills/nestegg/SKILL.md](skills/nestegg/SKILL.md).
@@ -88,13 +88,17 @@ to be saved as XML first (File > Save As).
 cargo run -q -- serve          # http://127.0.0.1:7420/
 ```
 
-The book lives at `~/.local/share/nestegg/book.sqlite` and mods and layouts in `~/.config/nestegg`
-(override with `NESTEGG_BOOK` and `NESTEGG_CONFIG`). Default mods and the default layout are copied
-there on first run. On each start Nestegg updates the default mods nobody edited and adds new
-default pages to the layout; edited mods are kept, and `nestegg update` lists them (`--force <mod>`
+The book lives at `~/.local/share/nestegg/book.sqlite` and plugins and layouts in `~/.config/nestegg`
+(override with `NESTEGG_BOOK` and `NESTEGG_CONFIG`). Default plugins and the default layout are copied
+there on first run. On each start Nestegg updates the default plugins nobody edited and adds new
+default pages to the layout; edited plugins are kept, and `nestegg update` lists them (`--force <plugin>`
 replaces one after backing it up). `.nestegg-defaults.json` records what was installed, so a
-default mod or page you removed stays removed. Turn the startup update off with
+default plugin or page you removed stays removed. Turn the startup update off with
 `{"auto_update_defaults": false}` in `~/.config/nestegg/settings.json`.
+
+The **Plugins** button in the app lists every installed plugin and turns each on or off
+(`nestegg plugins on|off <id>` does the same). A plugin that's off doesn't run, react to changes or
+show its page; its files and data are kept. The list is `disabled_plugins` in `settings.json`.
 
 ## Try it from the command line
 
@@ -117,24 +121,24 @@ cargo run -q -- undo
 ```
 
 Amounts are integer cents. In simple form the amount is from the account's side: negative is money out.
-See [mods/generic-csv/main.js](mods/generic-csv/main.js) for every mapping option (debit/credit columns,
+See [plugins/generic-csv/main.js](plugins/generic-csv/main.js) for every mapping option (debit/credit columns,
 date formats, credit cards that show purchases as positive, and so on).
 
-## Writing a mod
+## Writing a plugin
 
-A mod is a folder with `manifest.json` and `main.js`. It sets functions on `mod` and calls `nestegg`:
+A plugin is a folder with `manifest.json` and `main.js`. It sets functions on `plugin` and calls `nestegg`:
 
 | | |
 | --- | --- |
-| `mod.parse(text, options)` | parser: return rows `{date, amount_cents, payee, memo?, bank_id?}` |
-| `mod.onEvent(name, payload)` | react to events listed in the manifest |
-| `mod.commands.<name>(args)` | run with `nestegg run <mod> <name> '<json>'`; describe it in the manifest's `commands` |
-| `nestegg.query(sql)` | read-only; only `v_*` views and views published by mods |
+| `plugin.parse(text, options)` | parser: return rows `{date, amount_cents, payee, memo?, bank_id?}` |
+| `plugin.onEvent(name, payload)` | react to events listed in the manifest |
+| `plugin.commands.<name>(args)` | run with `nestegg run <plugin> <name> '<json>'`; describe it in the manifest's `commands` |
+| `nestegg.query(sql)` | read-only; only `v_*` views and views published by plugins |
 | `nestegg.action(name, args)` | core actions listed in `permissions.actions` |
-| `nestegg.db.get/put/delete/list` | the mod's own documents, undoable |
+| `nestegg.db.get/put/delete/list` | the plugin's own documents, undoable |
 
-A mod with `"ui": "index.html"` in its manifest can be placed in a layout. Its page loads the kit and
-talks to the book through `nestegg`, with the same permissions as the mod:
+A plugin with `"ui": "index.html"` in its manifest can be placed in a layout. Its page loads the kit and
+talks to the book through `nestegg`, with the same permissions as the plugin:
 
 ```html
 <link rel="stylesheet" href="/kit/kit.css">
@@ -142,36 +146,36 @@ talks to the book through `nestegg`, with the same permissions as the mod:
 <script src="my-view.js"></script>
 ```
 
-`nestegg.query`, `nestegg.action`, `nestegg.command` (the mod's own `main.js` commands),
+`nestegg.query`, `nestegg.action`, `nestegg.command` (the plugin's own `main.js` commands),
 `nestegg.importFile`, `nestegg.state.get/set/on` (shared by every region on the page, e.g.
 `account_id`), `nestegg.onData` (called after any change), plus `el`, `svg`, `money`, `moneyText` and
 `parseMoney` helpers, and `--series-1`…`--series-8` chart colors in the kit CSS.
-See [kit.js](crates/nestegg-server/web/kit.js). Mod pages have no network access; scripts and styles must
-be files in the mod folder or the kit.
+See [kit.js](crates/nestegg-server/web/kit.js). Plugin pages have no network access; scripts and styles must
+be files in the plugin folder or the kit.
 
 Layouts (`~/.config/nestegg/layouts/main.json`):
 
 ```json
 { "title": "Nestegg",
   "pages": [{ "id": "accounts", "title": "Accounts", "columns": "280px 1fr",
-              "regions": [{ "mod": "accounts-sidebar" }, { "mod": "register" }] }] }
+              "regions": [{ "plugin": "accounts-sidebar" }, { "plugin": "register" }] }] }
 ```
 
-Events: `transaction.imported`, `transaction.changed`, `import.completed`. Mods publish views from their
-documents with `views` in the manifest. `nestegg check` loads every mod and reports problems.
+Events: `transaction.imported`, `transaction.changed`, `import.completed`. Plugins publish views from their
+documents with `views` in the manifest. `nestegg check` loads every plugin and reports problems.
 
-**Interfaces** let mods work together without knowing each other. A mod declares
-`"provides": {"suggestions": "<one of its views>"}`; a mod that reads them declares
+**Interfaces** let plugins work together without knowing each other. A plugin declares
+`"provides": {"suggestions": "<one of its views>"}`; a plugin that reads them declares
 `"uses": {"suggestions": ["transaction_id", "category_id", ...]}`. The host builds `i_suggestions`, every
-provider's rows combined with a `source` column naming the mod. It exists (empty) even when nothing
+provider's rows combined with a `source` column naming the plugin. It exists (empty) even when nothing
 provides it, and a provider missing a needed column is reported and left out. The default classifier
 provides `suggestions` and the review queue uses it, so another classifier can be added alongside.
 
 ## Layout
 
-- `crates/nestegg-core`: ledger, import staging, mod storage, actions, undo, views
-- `crates/nestegg-mods`: mod host (QuickJS sandbox, permissions, event delivery)
+- `crates/nestegg-core`: ledger, import staging, plugin storage, actions, undo, views
+- `crates/nestegg-plugins`: plugin host (QuickJS sandbox, permissions, event delivery)
 - `crates/nestegg-server`: local web server, shell page and UI kit (`web/`), agent guide
 - `crates/nestegg-cli`: the `nestegg` binary (CLI and `serve`; MCP later)
 - `skills/nestegg`: the agent skill
-- `mods/`, `layouts/`: defaults, copied into the config folder when missing
+- `plugins/`, `layouts/`: defaults, copied into the config folder when missing
