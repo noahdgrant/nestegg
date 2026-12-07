@@ -40,7 +40,10 @@ async function load() {
   // Several budget plugins could provide amounts; take the largest per category.
   const budgets = await nestegg.query(`
     SELECT month, SUM(amount_cents) AS cents FROM (
-      SELECT month, category_id, MAX(amount_cents) AS amount_cents FROM i_budget_amounts GROUP BY 1, 2
+      -- Spending only (a budget can also have savings targets), at the top of a range.
+      SELECT b.month, b.category_id, MAX(COALESCE(b.max_cents, b.amount_cents)) AS amount_cents
+      FROM i_budget_amounts b JOIN v_accounts a ON a.id = b.category_id AND a.kind = 'expense'
+      GROUP BY 1, 2
     ) GROUP BY 1`);
   let months = [...new Set(rows.map((r) => r.month))].sort();
   if (range && months.length > range) months = months.slice(-range);
