@@ -3,6 +3,7 @@ name: release-please
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -25,8 +26,10 @@ jobs:
       # Bring the lock file up to date on the release branch, if there is one.
       - name: Look for a release pull request
         id: branch
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if git ls-remote --exit-code --heads "https://github.com/${{ github.repository }}" "$RELEASE_BRANCH" >/dev/null; then
+          if gh api "repos/${{ github.repository }}/branches/$RELEASE_BRANCH" --silent 2>/dev/null; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.branch.outputs.exists == 'true'
