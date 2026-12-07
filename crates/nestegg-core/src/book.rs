@@ -193,6 +193,24 @@ impl Book {
         Ok(())
     }
 
+    /// Start a unit of work that `end_unit` keeps or rolls back as a whole,
+    /// for work done step by step from outside, such as a plugin's data
+    /// migration.
+    pub fn begin_unit(&mut self) -> Result<()> {
+        self.conn.execute_batch("SAVEPOINT nestegg_unit")?;
+        Ok(())
+    }
+
+    /// Keep everything since `begin_unit`, or roll it all back.
+    pub fn end_unit(&mut self, keep: bool) -> Result<()> {
+        self.conn.execute_batch(if keep {
+            "RELEASE nestegg_unit"
+        } else {
+            "ROLLBACK TO nestegg_unit; RELEASE nestegg_unit"
+        })?;
+        Ok(())
+    }
+
     /// Roll back everything since `begin_preview`.
     pub fn end_preview(&mut self) -> Result<()> {
         self.conn
@@ -478,6 +496,16 @@ impl Book {
         key: &str,
     ) -> Result<Option<Value>> {
         plugin_data_get(&self.conn, plugin_id, collection, key)
+    }
+
+    /// Whether a plugin has stored any documents of its own (collections
+    /// starting with `_` are Nestegg's notes about the plugin).
+    pub fn plugin_has_data(&self, plugin_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM plugin_data WHERE plugin_id = ?1 AND substr(collection, 1, 1) <> '_')",
+            [plugin_id],
+            |r| r.get(0),
+        )?)
     }
 
     /// All documents in a plugin's collection as (key, value), ordered by key.

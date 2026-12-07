@@ -16,6 +16,10 @@ const PRELUDE: &str = include_str!("prelude.js");
 const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 const STACK_LIMIT: usize = 1024 * 1024;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+/// Collection where the host keeps notes about a plugin's data, such as its
+/// data version. Plugins can read it but not change it.
+const META: &str = "_nestegg";
+const DATA_VERSION: &str = "data_version";
 /// Guards against plugins that keep triggering each other.
 const MAX_EVENTS_PER_REQUEST: usize = 10_000;
 
@@ -307,11 +311,83 @@ impl Host {
                 .map_err(|e| Error::Plugin(format!("view '{name}': {e}")))?;
         }
 
+        self.migrate(&manifest, js.as_ref())?;
+
         Ok(LoadedPlugin {
             manifest,
             dir: dir.to_path_buf(),
             js,
         })
+    }
+
+    /// Bring the plugin's stored documents up to its manifest's
+    /// `data_version` with its `plugin.migrate(from, to)`, as one undo group.
+    /// If it fails, nothing is changed and the plugin doesn't load. A new
+    /// install with no data just records the version.
+    fn migrate(&self, manifest: &Manifest, js: Option<&Js>) -> Result<()> {
+        let id = &manifest.id;
+        let to = manifest.data_version;
+        let (stored, has_data) = {
+            let book = self.shared.book.borrow();
+            let stored = book
+                .plugin_data_get(id, META, DATA_VERSION)?
+                .and_then(|v| v.as_u64());
+            (stored, book.plugin_has_data(id)?)
+        };
+        let from = match stored {
+            Some(v) => u32::try_from(v).unwrap_or(u32::MAX),
+            None if to == 0 => return Ok(()),
+            // Nothing stored yet: start at this version.
+            None if !has_data => return self.record_data_version(id, to, &new_group()),
+            // Data from before plugins had data versions.
+            None => 0,
+        };
+        if from == to {
+            return Ok(());
+        }
+        if from > to {
+            return Err(Error::Plugin(format!(
+                "its data is version {from}, newer than this copy of the plugin handles ({to}); install the newer version of the plugin"
+            )));
+        }
+        let Some(js) = js else {
+            return Err(Error::Plugin(format!(
+                "its data is version {from} and the manifest's data_version is {to}, but it has no main.js with plugin.migrate"
+            )));
+        };
+        let group = format!("migrate-{id}-{from}-to-{to}-{}", new_group());
+        self.shared.book.borrow_mut().begin_unit()?;
+        *self.shared.group.borrow_mut() = Some(group.clone());
+        let out = run_js(js, id, "migrate", json!({ "from": from, "to": to }))
+            .and_then(|_| self.record_data_version(id, to, &group));
+        *self.shared.group.borrow_mut() = None;
+        // Nothing reacts to a migration's changes: other plugins may not be
+        // loaded yet.
+        self.shared.queue.borrow_mut().clear();
+        self.shared.book.borrow_mut().end_unit(out.is_ok())?;
+        out.map_err(|e| {
+            Error::Plugin(format!(
+                "upgrading its data from version {from} to {to} failed, so nothing was changed: {e}"
+            ))
+        })
+    }
+
+    fn record_data_version(&self, plugin_id: &str, version: u32, group: &str) -> Result<()> {
+        let ctx = Ctx {
+            actor: format!("plugin:{plugin_id}"),
+            group_id: Some(group.to_string()),
+            dry_run: false,
+        };
+        self.shared.apply(
+            &ctx,
+            Action::PluginDataPut {
+                plugin_id: plugin_id.to_string(),
+                collection: META.into(),
+                key: DATA_VERSION.into(),
+                value: json!(version),
+            },
+        )?;
+        Ok(())
     }
 
     fn start_js(&self, manifest: &Manifest, entry: &str, source: &str) -> Result<Js> {
@@ -391,6 +467,9 @@ impl Host {
                 g.set(
                     "__ne_db_put",
                     Function::new(ctx.clone(), move |c: String, k: String, v: String| {
+                        if let Err(e) = own_collection(&c) {
+                            return reply(Err(e));
+                        }
                         reply(
                             serde_json::from_str::<Value>(&v)
                                 .map_err(Into::into)
@@ -416,6 +495,9 @@ impl Host {
                 g.set(
                     "__ne_db_delete",
                     Function::new(ctx.clone(), move |c: String, k: String| {
+                        if let Err(e) = own_collection(&c) {
+                            return reply(Err(e));
+                        }
                         reply(
                             s.apply(
                                 &s.ctx_for(format!("plugin:{id}")),
@@ -654,18 +736,32 @@ impl Host {
         let Some(js) = &m.js else {
             return Err(Error::Plugin(format!("{id} has no main.js")));
         };
-        js.deadline.set(Instant::now() + CALL_TIMEOUT);
-        js.context.with(|ctx| {
-            let f: Function = ctx.globals().get("__ne_call")?;
-            match f.call::<_, String>((entry, args.to_string())) {
-                Ok(s) => Ok(serde_json::from_str(&s)?),
-                Err(rquickjs::Error::Exception) => {
-                    Err(Error::Plugin(format!("{id}: {}", exception_message(&ctx))))
-                }
-                Err(e) => Err(Error::Plugin(format!("{id}: {e}"))),
-            }
-        })
+        run_js(js, id, entry, args)
     }
+}
+
+fn run_js(js: &Js, id: &str, entry: &str, args: Value) -> Result<Value> {
+    js.deadline.set(Instant::now() + CALL_TIMEOUT);
+    js.context.with(|ctx| {
+        let f: Function = ctx.globals().get("__ne_call")?;
+        match f.call::<_, String>((entry, args.to_string())) {
+            Ok(s) => Ok(serde_json::from_str(&s)?),
+            Err(rquickjs::Error::Exception) => {
+                Err(Error::Plugin(format!("{id}: {}", exception_message(&ctx))))
+            }
+            Err(e) => Err(Error::Plugin(format!("{id}: {e}"))),
+        }
+    })
+}
+
+/// Plugins write only their own collections; `_`-prefixed ones are the host's.
+fn own_collection(collection: &str) -> nestegg_core::Result<()> {
+    if collection.starts_with('_') {
+        return Err(nestegg_core::Error::Invalid(format!(
+            "collection '{collection}' starts with _, which is kept for Nestegg's notes about the plugin"
+        )));
+    }
+    Ok(())
 }
 
 fn with_group(mut ctx: Ctx) -> Ctx {

@@ -46,6 +46,11 @@ pub struct Manifest {
     /// guide: command name -> description.
     #[serde(default)]
     pub commands: BTreeMap<String, String>,
+    /// Version of how the plugin stores its documents. Raise it when main.js
+    /// changes that, and upgrade older data in `plugin.migrate(from, to)`; the
+    /// host runs it when the plugin loads.
+    #[serde(default)]
+    pub data_version: u32,
 }
 
 /// Lowercase letters, digits and `_`: safe as part of an SQL identifier.
