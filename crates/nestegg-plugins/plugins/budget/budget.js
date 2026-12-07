@@ -123,6 +123,77 @@ function totals(s) {
   );
 }
 
+/**
+ * The whole month on one card: income, every spending group and every saving
+ * or investing account with a target, then everything added up against the
+ * income, so it's plain whether the month's plans fit inside what comes in.
+ */
+function wholeMonth(s) {
+  const top = (list) => list.filter((c) => c.amount_cents !== null && c.within === null);
+  const spending = top(s.categories);
+  const saving = top(s.saving);
+  const sum = (list, f) => list.reduce((t, c) => t + (f(c) ?? 0), 0);
+  // Spending outside any target still came out of this month's income.
+  const unbudgeted = s.spent_cents - sum(spending, (c) => c.spent_cents);
+  const spendBudget = sum(spending, (c) => c.amount_cents);
+  const spendActual = s.spent_cents;
+  const saveBudget = sum(saving, (c) => c.amount_cents);
+  const saveActual = sum(saving, (c) => c.saved_cents);
+  const allBudget = spendBudget + saveBudget;
+  const allActual = spendActual + saveActual;
+  const leftBudget = s.base_cents - allBudget;
+  const leftActual = s.income_actual_cents - allActual;
+  const money = (cents, cls = "") => el("td", { class: `num ${cls}` }, moneyText(cents));
+  const line = (name, budget, actual, cls = "") =>
+    el("tr", { class: cls }, el("td", {}, name), budget === null ? el("td", { class: "num muted" }, "—") : money(budget), money(actual));
+  const heading = (text) => el("tr", { class: "section" }, el("td", { colspan: 3 }, text));
+  const left = (cents) => money(cents, cents < 0 ? "neg-text" : "");
+  return el(
+    "div",
+    { class: "card stack whole-month" },
+    el("h3", { style: "margin:0" }, "The whole month"),
+    el(
+      "table",
+      { class: "data whole-table" },
+      el("colgroup", {}, el("col", { class: "col-name" }), el("col", { class: "col-num" }), el("col", { class: "col-num" })),
+      el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", { class: "num" }, "Budget"), el("th", { class: "num" }, "Actual"))),
+      el(
+        "tbody",
+        {},
+        line("Income", s.base_cents, s.income_actual_cents, "income"),
+        heading("Spending"),
+        ...spending.map((c) => line(c.name, c.amount_cents, c.spent_cents)),
+        unbudgeted !== 0 ? line("Not budgeted", null, unbudgeted, "muted") : null,
+        line("All spending", spendBudget, spendActual, "subtotal"),
+        saving.length ? heading("Saving and investing") : null,
+        ...saving.map((c) => line(c.name, c.amount_cents, c.saved_cents)),
+        saving.length ? line("All saving and investing", saveBudget, saveActual, "subtotal") : null,
+      ),
+      el(
+        "tfoot",
+        {},
+        line("Everything", allBudget, allActual, "total"),
+        el(
+          "tr",
+          { class: "total" },
+          el("td", {}, leftBudget < 0 || leftActual < 0 ? "Income minus everything (over)" : "Income minus everything"),
+          left(leftBudget),
+          left(leftActual),
+        ),
+      ),
+    ),
+    el(
+      "div",
+      { class: "muted small" },
+      leftBudget < 0
+        ? `The plan is ${moneyText(-leftBudget)} more than the income.`
+        : leftActual < 0
+          ? `So far ${moneyText(-leftActual)} more has gone out than came in.`
+          : "Everything fits inside the income.",
+    ),
+  );
+}
+
 /** "50-60" or "50–60" -> [50, 60]; "12.5" -> [12.5, null]. */
 function parseTarget(raw, unit) {
   const parts = raw.split(/\s*[-–—]\s*|\s+to\s+/).filter((p) => p !== "");
@@ -651,6 +722,7 @@ async function render() {
     sortingCard(s, p) ?? "",
     incomeCard(s),
     totals(s),
+    wholeMonth(s),
     el("h3", { style: "margin:8px 0 0" }, "Spending"),
     el(
       "table",
