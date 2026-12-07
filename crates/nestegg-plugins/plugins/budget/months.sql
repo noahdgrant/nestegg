@@ -1,0 +1,52 @@
+-- Each month's income as the budget sees it: income_base is what percent
+-- targets are a percent of (settings "income", key <YYYY-MM> or "default":
+-- {base: "last_month"|"this_month"|"planned", planned_cents}), base_cents is
+-- that amount, and income_cents is the income that came in that month through
+-- the accounts the budget covers. Months run from the first posting to next
+-- month (or the last month with its own settings).
+SELECT month, income_base, base_cents, income_cents FROM (
+  WITH RECURSIVE
+    doc AS (
+      SELECT collection, key, value_json AS v FROM plugin_data WHERE plugin_id = 'budget'
+    ),
+    bounds AS (
+      SELECT
+        COALESCE((SELECT MIN(substr(date, 1, 7)) FROM v_postings), strftime('%Y-%m', 'now')) AS first,
+        MAX(
+          strftime('%Y-%m', 'now', 'start of month', '+1 month'),
+          COALESCE((SELECT MAX(substr(key, 1, 7)) FROM doc WHERE collection IN ('overrides', 'income') AND key GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]*'), '')
+        ) AS last
+    ),
+    months(month) AS (
+      SELECT first FROM bounds
+      UNION ALL
+      SELECT strftime('%Y-%m', month || '-01', '+1 month') FROM months, bounds WHERE month < bounds.last
+    ),
+    income(month, cents) AS MATERIALIZED (
+      SELECT substr(date, 1, 7), -SUM(value_cents) FROM budget_postings
+      WHERE account_kind = 'income' GROUP BY 1
+    ),
+    settings AS (
+      SELECT m.month,
+        COALESCE(
+          (SELECT json_extract(v, '$.base') FROM doc WHERE collection = 'income' AND key = m.month),
+          (SELECT json_extract(v, '$.base') FROM doc WHERE collection = 'income' AND key = 'default'),
+          'last_month') AS income_base,
+        COALESCE(
+          (SELECT json_extract(v, '$.planned_cents') FROM doc WHERE collection = 'income' AND key = m.month),
+          (SELECT json_extract(v, '$.planned_cents') FROM doc WHERE collection = 'income' AND key = 'default'),
+          0) AS planned_cents
+      FROM months m
+    ),
+    based AS (
+      SELECT s.month, s.income_base,
+        CASE s.income_base WHEN 'planned' THEN s.planned_cents ELSE COALESCE(i.cents, 0) END AS base_cents
+      FROM settings s
+      LEFT JOIN income i ON s.income_base <> 'planned' AND i.month = CASE s.income_base
+        WHEN 'this_month' THEN s.month
+        ELSE strftime('%Y-%m', s.month || '-01', '-1 month')
+      END
+    )
+  SELECT b.month, b.income_base, b.base_cents, COALESCE(i.cents, 0) AS income_cents
+  FROM based b LEFT JOIN income i ON i.month = b.month
+)

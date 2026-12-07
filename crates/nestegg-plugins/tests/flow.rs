@@ -1734,6 +1734,33 @@ fn default_plugin_queries_leave_room_under_sqlites_expansion_limit() {
                GROUP BY 1, 2) GROUP BY 1",
         )
         .unwrap();
+    // The spending chart's whole-month card.
+    host.book()
+        .query(
+            "WITH RECURSIVE
+               sub(top, id) AS (
+                 SELECT id, id FROM v_accounts
+                 UNION ALL SELECT sub.top, a.id FROM v_accounts a JOIN sub ON a.parent_id = sub.id
+               ),
+               per AS MATERIALIZED (
+                 SELECT p.account_id, SUM(p.value_cents) AS cents FROM i_budget_postings p
+                 WHERE substr(p.date, 1, 7) = '2026-12' AND NOT EXISTS (
+                   SELECT 1 FROM v_postings e WHERE e.transaction_id = p.transaction_id AND e.account_kind = 'equity')
+                 GROUP BY p.account_id
+               ),
+               amt AS (
+                 SELECT category_id,
+                   COALESCE(MAX(CASE WHEN source = 'budget' THEN amount_cents END), MAX(amount_cents)) AS amount_cents
+                 FROM i_budget_amounts WHERE month = '2026-12' GROUP BY category_id
+               )
+             SELECT a.id, amt.amount_cents,
+               (SELECT SUM(per.cents) FROM sub JOIN per ON per.account_id = sub.id WHERE sub.top = a.id) AS actual_cents
+             FROM amt JOIN v_accounts a ON a.id = amt.category_id",
+        )
+        .unwrap();
+    host.book()
+        .query("SELECT month, base_cents, income_cents FROM i_budget_months")
+        .unwrap();
 }
 
 #[test]
@@ -2095,4 +2122,38 @@ fn percent_targets_that_add_up_to_all_of_the_income_use_exactly_the_income() {
     let s = run("summary", json!({"month": "2026-12"}));
     assert_eq!(s["budgeted_cents"], 869_898);
     assert_eq!(s["unbudgeted_cents"], 0);
+}
+
+#[test]
+fn budget_months_has_each_months_income_base_and_income_like_the_summary() {
+    let (_d, mut host, chq, _food, _gas, pay) = setup("budget-months");
+    for (date, cents) in [("2026-11-15", 400_000), ("2026-12-15", 250_000)] {
+        act(
+            &mut host,
+            json!({"action": "transaction.create", "date": date, "payee": "Work", "account_id": chq, "amount_cents": cents, "category_id": pay}),
+        );
+    }
+    let mut run = |cmd: &str, args: Value| {
+        let out = host.command(Ctx::user(), "budget", cmd, args).unwrap();
+        assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+        out.result
+    };
+    // Percent of last month's income, except December, which has a plan.
+    run(
+        "set_income",
+        json!({"month": "2026-12", "base": "planned", "planned_cents": 500_000}),
+    );
+    let nov = run("summary", json!({"month": "2026-11"}));
+    let dec = run("summary", json!({"month": "2026-12"}));
+    let rows = host
+        .book()
+        .query("SELECT month, base_cents, income_cents FROM i_budget_months WHERE month IN ('2026-11', '2026-12') ORDER BY month")
+        .unwrap()
+        .rows;
+    let pick = |s: &Value| json!([s["base_cents"], s["income_actual_cents"]]);
+    let row = |i: usize| json!([rows[i]["base_cents"], rows[i]["income_cents"]]);
+    assert_eq!(row(0), pick(&nov));
+    assert_eq!(row(1), pick(&dec));
+    assert_eq!(row(0), json!([0, 400_000]));
+    assert_eq!(row(1), json!([500_000, 250_000]));
 }

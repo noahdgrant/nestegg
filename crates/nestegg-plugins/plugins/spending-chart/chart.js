@@ -109,6 +109,142 @@ async function load() {
   data = { months, cats, cell, other, otherCell, budget, hasBudget: months.some((m) => budget.has(m)), chosen: chosen > 0, hasGroups };
 }
 
+// The whole month: income, each budget target (spending, then saving and
+// investing) and everything added up against the income, for one month. Only
+// when a budget plugin provides budget_months; counts money as the Budget page
+// does, through the budget's accounts, whichever accounts the chart shows.
+let wholeMonth = null; // "2026-12"; starts on this month
+let whole = null;
+
+async function loadWhole() {
+  const months = await nestegg.query(`SELECT month, base_cents, income_cents FROM i_budget_months ORDER BY month`);
+  if (!months.length) return (whole = null);
+  const thisMonth = thisMonthKey();
+  const list = months.map((m) => m.month);
+  if (!list.includes(wholeMonth)) wholeMonth = list.includes(thisMonth) ? thisMonth : list[list.length - 1];
+  const m = months.find((r) => r.month === wholeMonth);
+  if (!/^\d{4}-\d{2}$/.test(wholeMonth)) throw new Error(`not a month: ${wholeMonth}`);
+  const month = wholeMonth;
+  // This month's flow per account, leaving out opening balances and changes in
+  // an investment's value (they go against an equity account), rolled up into
+  // each targeted account or group. The budget's own target wins over amounts
+  // other plugins provide, such as a savings goal's.
+  const rows = await nestegg.query(`
+    WITH RECURSIVE
+      sub(top, id) AS (
+        SELECT id, id FROM v_accounts
+        UNION ALL SELECT sub.top, a.id FROM v_accounts a JOIN sub ON a.parent_id = sub.id
+      ),
+      per AS MATERIALIZED (
+        SELECT p.account_id, SUM(p.value_cents) AS cents FROM i_budget_postings p
+        WHERE substr(p.date, 1, 7) = '${month}' AND NOT EXISTS (
+          SELECT 1 FROM v_postings e WHERE e.transaction_id = p.transaction_id AND e.account_kind = 'equity')
+        GROUP BY p.account_id
+      ),
+      amt AS (
+        SELECT category_id,
+          COALESCE(MAX(CASE WHEN source = 'budget' THEN amount_cents END), MAX(amount_cents)) AS amount_cents
+        FROM i_budget_amounts WHERE month = '${month}' GROUP BY category_id
+      )
+    SELECT a.id, a.name, a.path, a.kind, a.parent_id, amt.amount_cents,
+      COALESCE((SELECT SUM(per.cents) FROM sub JOIN per ON per.account_id = sub.id WHERE sub.top = a.id), 0) AS actual_cents
+    FROM amt JOIN v_accounts a ON a.id = amt.category_id
+    ORDER BY a.path`);
+  const parents = new Map((await nestegg.query(`SELECT id, parent_id FROM v_accounts`)).map((a) => [a.id, a.parent_id]));
+  const [{ cents: spent }] = await nestegg.query(`
+    SELECT COALESCE(SUM(p.value_cents), 0) AS cents FROM i_budget_postings p
+    WHERE p.account_kind = 'expense' AND substr(p.date, 1, 7) = '${month}' AND NOT EXISTS (
+      SELECT 1 FROM v_postings e WHERE e.transaction_id = p.transaction_id AND e.account_kind = 'equity')`);
+  // A target inside a group that has one is already counted in the group's.
+  const ids = new Set(rows.map((r) => r.id));
+  const inside = (r) => {
+    for (let p = parents.get(r.id); p != null; p = parents.get(p)) if (ids.has(p)) return true;
+    return false;
+  };
+  const top = rows.filter((r) => !inside(r));
+  const labels = nestegg.accountLabels(top);
+  for (const r of top) r.name = labels.get(r.id);
+  whole = {
+    months: list,
+    base: m.base_cents,
+    income: m.income_cents,
+    spending: top.filter((r) => r.kind === "expense"),
+    saving: top.filter((r) => r.kind !== "expense"),
+    spent,
+  };
+}
+
+function wholeCard() {
+  if (!whole) return null;
+  const { spending, saving } = whole;
+  const sum = (list, f) => list.reduce((t, c) => t + f(c), 0);
+  const unbudgeted = whole.spent - sum(spending, (c) => c.actual_cents);
+  const spendBudget = sum(spending, (c) => c.amount_cents);
+  const saveBudget = sum(saving, (c) => c.amount_cents);
+  const saveActual = sum(saving, (c) => c.actual_cents);
+  const allBudget = spendBudget + saveBudget;
+  const allActual = whole.spent + saveActual;
+  const leftBudget = whole.base - allBudget;
+  const leftActual = whole.income - allActual;
+  const cell = (cents, cls = "") => el("td", { class: `num ${cls}` }, moneyText(cents));
+  const line = (name, budget, actual, cls = "") =>
+    el("tr", { class: cls }, el("td", {}, name), budget === null ? el("td", { class: "num muted" }, "—") : cell(budget), cell(actual));
+  const heading = (text) => el("tr", { class: "section" }, el("td", { colspan: 3 }, text));
+  const left = (cents) => cell(cents, cents < 0 ? "neg-text" : "");
+  const i = whole.months.indexOf(wholeMonth);
+  const step = (d) => async () => {
+    wholeMonth = whole.months[i + d];
+    await loadWhole();
+    draw();
+  };
+  return el(
+    "div",
+    { class: "card stack whole-month" },
+    el(
+      "div",
+      { class: "row" },
+      el("h3", { style: "margin:0" }, "The whole month"),
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn ghost small", "aria-label": "Previous month", disabled: i <= 0, onclick: step(-1) }, "‹"),
+      el("strong", { class: "whole-month-name" }, monthLabel(wholeMonth, true)),
+      el("button", { class: "btn ghost small", "aria-label": "Next month", disabled: i >= whole.months.length - 1, onclick: step(1) }, "›"),
+    ),
+    el(
+      "table",
+      { class: "data whole-table" },
+      el("colgroup", {}, el("col", { class: "col-name" }), el("col", { class: "col-num" }), el("col", { class: "col-num" })),
+      el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", { class: "num" }, "Budget"), el("th", { class: "num" }, "Actual"))),
+      el(
+        "tbody",
+        {},
+        line("Income", whole.base, whole.income, "strong"),
+        heading("Spending"),
+        ...spending.map((c) => line(c.name, c.amount_cents, c.actual_cents)),
+        unbudgeted !== 0 ? line("Not budgeted", null, unbudgeted, "muted") : null,
+        line("All spending", spendBudget, whole.spent, "strong"),
+        saving.length ? heading("Saving and investing") : null,
+        ...saving.map((c) => line(c.name, c.amount_cents, c.actual_cents)),
+        saving.length ? line("All saving and investing", saveBudget, saveActual, "strong") : null,
+      ),
+      el(
+        "tfoot",
+        {},
+        line("Everything", allBudget, allActual, "total"),
+        el("tr", { class: "total" }, el("td", {}, "Income minus everything"), left(leftBudget), left(leftActual)),
+      ),
+    ),
+    el(
+      "div",
+      { class: "muted small" },
+      leftBudget < 0
+        ? `The plan is ${moneyText(-leftBudget)} more than the income.`
+        : leftActual < 0
+          ? `${wholeMonth < thisMonthKey() ? "" : "So far "}${moneyText(-leftActual)} more ${wholeMonth < thisMonthKey() ? "went" : "has gone"} out than came in.`
+          : "Everything fits inside the income.",
+    ),
+  );
+}
+
 function legend() {
   return el(
     "div",
@@ -259,12 +395,12 @@ function draw() {
     return;
   }
   const holder = el("div", { id: "chart" });
-  app.replaceChildren(head, el("div", { class: "card stack" }, holder, legend()), table());
+  app.replaceChildren(...[head, el("div", { class: "card stack" }, holder, legend()), table(), wholeCard()].filter(Boolean));
   holder.append(chart(holder.clientWidth || 600));
 }
 
 async function refresh() {
-  await load();
+  await Promise.all([load(), loadWhole()]);
   draw();
 }
 
@@ -275,3 +411,9 @@ window.addEventListener("resize", () => {
 });
 nestegg.ready.then(refresh);
 nestegg.onData(refresh);
+
+/** This month as "2026-12". */
+function thisMonthKey() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}

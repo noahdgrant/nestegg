@@ -18,12 +18,14 @@
     "amounts": "amounts.sql",
     "accounts": "accounts.sql",
     "postings": "postings.sql",
-    "crossings": "crossings.sql"
+    "crossings": "crossings.sql",
+    "months": "months.sql"
   },
   "provides": {
     "budget_amounts": "amounts",
     "budget_accounts": "accounts",
-    "budget_postings": "postings"
+    "budget_postings": "postings",
+    "budget_months": "months"
   },
   "commands": {
     "summary": "{month: \"2026-12\"} -> the month's income base; categories: every spending category and group (group, depth, parent_id) with its target (kind, value, max), amount_cents and max_cents, spent_cents (a group's includes everything in it), within (the group whose target counts it), this_month_only, and provided_cents (the month's amount other plugins provide, such as savings goals; when there's no target of its own and no group counts it, it's the target, with kind \"provided\"); saving: the same for asset and liability accounts with saved_cents (net money moved in this month, not counting opening balances or value changes, which go against an equity account); totals budgeted_cents, budgeted_max_cents, spent_cents, saving_target_cents, saved_cents, unbudgeted_cents.",

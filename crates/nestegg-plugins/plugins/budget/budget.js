@@ -188,7 +188,7 @@ function wholeMonth(s) {
       leftBudget < 0
         ? `The plan is ${moneyText(-leftBudget)} more than the income.`
         : leftActual < 0
-          ? `So far ${moneyText(-leftActual)} more has gone out than came in.`
+          ? `${s.month < thisMonthKey() ? "" : "So far "}${moneyText(-leftActual)} more ${s.month < thisMonthKey() ? "went" : "has gone"} out than came in.`
           : "Everything fits inside the income.",
     ),
   );
@@ -758,3 +758,9 @@ const pending = new Set();
 
 nestegg.ready.then(render);
 nestegg.onData(render);
+
+/** This month as "2026-12". */
+function thisMonthKey() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}

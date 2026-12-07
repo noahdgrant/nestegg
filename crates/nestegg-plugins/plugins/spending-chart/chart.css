@@ -17,3 +17,13 @@
 .other-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 tr.other-item td { font-size: 13px; color: var(--muted); }
 tr.other-item td:first-child { padding-left: 40px; }
+.whole-month-name { min-width: 8em; text-align: center; }
+table.whole-table { table-layout: fixed; max-width: 640px; }
+table.whole-table col.col-name { width: 50%; }
+table.whole-table col.col-num { width: 25%; }
+table.whole-table td { overflow-wrap: anywhere; }
+table.whole-table tr.section td { padding-top: 12px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+table.whole-table tr.strong td { font-weight: 600; }
+table.whole-table tfoot tr.total td { font-weight: 700; border-top: 2px solid var(--border); }
+.neg-text { color: var(--negative); }
+.small { font-size: 12px; }
