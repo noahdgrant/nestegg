@@ -80,6 +80,7 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
             ),
             ("main.js", include_str!("../plugins/budget/main.js")),
             ("amounts.sql", include_str!("../plugins/budget/amounts.sql")),
+            ("months.sql", include_str!("../plugins/budget/months.sql")),
             (
                 "accounts.sql",
                 include_str!("../plugins/budget/accounts.sql"),

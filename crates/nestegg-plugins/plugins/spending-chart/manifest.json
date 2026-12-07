@@ -1,8 +1,8 @@
 {
   "id": "spending-chart",
   "name": "Spending chart",
-  "version": "0.4.2",
-  "description": "Monthly spending by category, or by top-level group such as a budget plan's parts, as stacked bars, with each month's total budget when a budget plugin provides one. When the budget covers only some accounts, it shows spending as the budget counts it, or all accounts.",
+  "version": "0.5.0",
+  "description": "Monthly spending by category, or by top-level group such as a budget plan's parts, as stacked bars, with each month's total budget when a budget plugin provides one. When the budget covers only some accounts, it shows spending as the budget counts it, or all accounts. Under the table, the whole month: income, each budget target and everything added up against the income.",
   "kinds": [
     "view"
   ],
@@ -28,6 +28,11 @@
       "account_name",
       "account_kind",
       "value_cents"
+    ],
+    "budget_months": [
+      "month",
+      "base_cents",
+      "income_cents"
     ]
   }
 }

@@ -55,3 +55,10 @@ input.invalid { border-color: var(--negative); }
 .rule-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
 .rule-row > strong { min-width: 160px; }
 .rule-row label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+table.whole-table { table-layout: fixed; max-width: 640px; }
+table.whole-table col.col-name { width: 50%; }
+table.whole-table col.col-num { width: 25%; }
+table.whole-table td { overflow-wrap: anywhere; }
+table.whole-table tr.section td { padding-top: 12px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+table.whole-table tr.income td, table.whole-table tr.subtotal td { font-weight: 600; }
+table.whole-table tfoot tr.total td { font-weight: 700; border-top: 2px solid var(--border); }

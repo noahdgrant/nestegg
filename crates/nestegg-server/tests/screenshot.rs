@@ -204,7 +204,8 @@ async fn budget_and_spending_pages_render_with_data_and_after_a_change() {
         page: Some(page.into()),
         themes: vec![Theme::Light, Theme::Dark],
         width: 1000,
-        height: 800,
+        // Tall enough for the budget page's whole-month card.
+        height: 1200,
         wait: Duration::from_millis(800),
         out_dir: dir.join("shots"),
         steps,
