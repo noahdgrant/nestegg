@@ -16,6 +16,7 @@ let accounts = "budget";
 let level = null;
 const hidden = new Set();
 let data = null;
+let otherOpen = false; // the table's Other row shows its categories
 
 const monthLabel = (m, withYear) => {
   const [y, mo] = m.split("-").map(Number);
@@ -98,12 +99,14 @@ async function load() {
   cats.forEach((c, i) => (c.color = `var(--series-${i + 1})`));
   const key = (r) => (other.some((c) => c.id === r.category_id) ? "other" : r.category_id);
   const cell = new Map(); // `${month}|${cat}` -> cents
+  const otherCell = new Map(); // `${month}|${category_id}` -> cents, for the categories in Other
   for (const r of shown) {
     const k = `${r.month}|${key(r)}`;
     cell.set(k, (cell.get(k) ?? 0) + r.cents);
+    if (key(r) === "other") otherCell.set(`${r.month}|${r.category_id}`, (otherCell.get(`${r.month}|${r.category_id}`) ?? 0) + r.cents);
   }
   const budget = new Map(budgets.map((b) => [b.month, b.cents]));
-  data = { months, cats, cell, budget, hasBudget: months.some((m) => budget.has(m)), chosen: chosen > 0, hasGroups };
+  data = { months, cats, cell, other, otherCell, budget, hasBudget: months.some((m) => budget.has(m)), chosen: chosen > 0, hasGroups };
 }
 
 function legend() {
@@ -183,14 +186,35 @@ function chart(width) {
 }
 
 function table() {
-  const { months, cats, cell, budget, hasBudget } = data;
+  const { months, cats, cell, other, otherCell, budget, hasBudget } = data;
   const head = el("tr", {}, el("th", {}, "Category"), months.map((m) => el("th", { class: "num" }, monthLabel(m, true))), el("th", { class: "num" }, "Total"));
-  const body = cats.map((c) => {
+  const body = cats.flatMap((c) => {
     const vals = months.map((m) => cell.get(`${m}|${c.id}`) ?? 0);
-    return el("tr", {},
-      el("td", {}, el("span", { class: "row", style: "gap:6px" }, el("span", { class: "swatch", style: `background:${c.color}` }), c.name)),
+    const isOther = c.id === "other";
+    // Other is a stand-in for the chart's colours; in the table it opens to
+    // show the categories inside it.
+    const name = isOther
+      ? el("button", {
+          class: "other-toggle",
+          "aria-expanded": String(otherOpen),
+          title: otherOpen ? "Hide the categories in Other" : "Show the categories in Other",
+          onclick: () => ((otherOpen = !otherOpen), draw()),
+        }, `${otherOpen ? "▾" : "▸"} ${c.name}`)
+      : c.name;
+    const rows = [el("tr", {},
+      el("td", {}, el("span", { class: "row", style: "gap:6px" }, el("span", { class: "swatch", style: `background:${c.color}` }), name)),
       vals.map((v) => el("td", { class: "num" }, money(v))),
-      el("td", { class: "num" }, money(vals.reduce((a, b) => a + b, 0))));
+      el("td", { class: "num" }, money(vals.reduce((a, b) => a + b, 0))))];
+    if (isOther && otherOpen) {
+      for (const o of other) {
+        const ov = months.map((m) => otherCell.get(`${m}|${o.id}`) ?? 0);
+        rows.push(el("tr", { class: "other-item" },
+          el("td", {}, o.name),
+          ov.map((v) => el("td", { class: "num" }, v ? money(v) : "")),
+          el("td", { class: "num" }, money(ov.reduce((a, b) => a + b, 0)))));
+      }
+    }
+    return rows;
   });
   const monthTotals = months.map((m) => cats.reduce((s, c) => s + (cell.get(`${m}|${c.id}`) ?? 0), 0));
   const rows = [...body, el("tr", {}, el("td", {}, el("strong", {}, "Total")),

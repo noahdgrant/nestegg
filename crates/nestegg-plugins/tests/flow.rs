@@ -2064,3 +2064,35 @@ fn a_csv_for_a_yen_account_is_read_in_whole_yen() {
         .collect();
     assert_eq!(got, [(-1500, -1365), (20000, 18200)]);
 }
+
+#[test]
+fn percent_targets_that_add_up_to_all_of_the_income_use_exactly_the_income() {
+    let (_d, mut host, _chq, _food, _gas, _pay) = setup("budget-cents");
+    let mut cats = Vec::new();
+    for name in ["A", "B", "C", "D", "E", "F"] {
+        cats.push(id(&act(
+            &mut host,
+            json!({"action": "account.create", "name": name, "kind": "expense"}),
+        )));
+    }
+    let mut run = |cmd: &str, args: Value| {
+        let out = host.command(Ctx::user(), "budget", cmd, args).unwrap();
+        assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+        out.result
+    };
+    run(
+        "set_income",
+        json!({"base": "planned", "planned_cents": 869_898}),
+    );
+    // 10% of $8,698.98 is $869.898: rounded one by one, five of them and the
+    // 50% come to a cent more than the income.
+    for (cat, pct) in cats.iter().zip([50, 10, 10, 10, 10, 10]) {
+        run(
+            "set_target",
+            json!({"category_id": cat, "kind": "percent", "value": pct}),
+        );
+    }
+    let s = run("summary", json!({"month": "2026-12"}));
+    assert_eq!(s["budgeted_cents"], 869_898);
+    assert_eq!(s["unbudgeted_cents"], 0);
+}
