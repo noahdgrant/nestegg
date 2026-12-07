@@ -47,3 +47,6 @@ input.invalid { border-color: var(--negative); }
 .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px 16px; }
 .check { display: flex; flex-direction: row; justify-content: flex-start; gap: 8px; align-items: center; text-align: left; cursor: pointer; font-size: 14px; }
 .check input { width: auto; margin: 0; flex: none; }
+.rule-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.rule-row > strong { min-width: 160px; }
+.rule-row label { display: flex; gap: 6px; align-items: center; font-size: 14px; }

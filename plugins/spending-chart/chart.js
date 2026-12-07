@@ -39,11 +39,8 @@ async function load() {
   const rows = await nestegg.query(`
     SELECT substr(p.date, 1, 7) AS month, p.account_id AS category_id, p.account_name AS name,
            a.path, a.system_key = 'uncategorized' AS uncategorized, SUM(p.value_cents) AS cents
-    FROM v_postings p JOIN v_accounts a ON a.id = p.account_id
+    FROM ${scoped ? "i_budget_postings" : "v_postings"} p JOIN v_accounts a ON a.id = p.account_id
     WHERE p.account_kind = 'expense'
-      ${scoped ? `AND p.transaction_id IN (
-        SELECT q.transaction_id FROM v_postings q
-        WHERE q.account_id IN (SELECT account_id FROM i_budget_accounts WHERE chosen = 1))` : ""}
     GROUP BY 1, 2 ORDER BY 1`);
   // Several budget plugins could provide amounts; take the largest per category.
   const budgets = await nestegg.query(`

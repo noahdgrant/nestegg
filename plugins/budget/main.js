@@ -133,11 +133,13 @@ plugin.commands.summary = ({ month }) => {
         SELECT id, id FROM v_accounts
         UNION ALL SELECT sub.top, a.id FROM v_accounts a JOIN sub ON a.parent_id = sub.id
       ),
+      -- budget_postings is a deep view; read it once.
+      bp AS MATERIALIZED (SELECT account_id, substr(date, 1, 7) AS month, value_cents FROM budget_postings),
       flow AS (
-        SELECT account_id, SUM(value_cents) AS cents FROM budget_postings
-        WHERE substr(date, 1, 7) = '${month}' GROUP BY account_id
+        SELECT account_id, SUM(value_cents) AS cents FROM bp
+        WHERE month = '${month}' GROUP BY account_id
       ),
-      used AS (SELECT DISTINCT account_id FROM budget_postings)
+      used AS MATERIALIZED (SELECT DISTINCT account_id FROM bp)
     SELECT a.id AS category_id, a.name, a.path, a.kind AS account_kind, a.parent_id, a.system_key,
            b.kind, b.value, b.max, b.amount_cents, b.max_cents,
            COALESCE((SELECT cents FROM flow WHERE account_id = a.id), 0) AS own_cents,
@@ -401,6 +403,82 @@ plugin.commands.set_accounts = ({ account_ids }) => {
   }
   nestegg.db.put("settings", "accounts", { ids });
   return plugin.commands.accounts();
+};
+
+// ---- transfers across the budget's edge
+
+const accountRow = (id) => nestegg.query(`SELECT id, name, kind, archived FROM v_accounts WHERE id = ${Number(id)}`)[0];
+const covered = () => new Set(nestegg.query(`SELECT account_id FROM budget_accounts WHERE chosen = 1`).map((r) => r.account_id));
+
+/** A category a crossing can count as, checked; null means not counted. */
+function crossingCategory(id, direction) {
+  if (id === null) return null;
+  const c = accountRow(id);
+  if (!c) throw new Error(`no category ${id}`);
+  const ok = direction === "out" ? c.kind === "expense" : c.kind === "income" || c.kind === "expense";
+  if (!ok) {
+    throw new Error(direction === "out"
+      ? `${c.name} isn't a spending category; money leaving the budget counts as spending`
+      : `${c.name} isn't an income or spending category`);
+  }
+  return c.id;
+}
+
+plugin.commands.crossings = ({ month } = {}) => {
+  const where = month ? `WHERE substr(x.date, 1, 7) = '${checkMonth(month)}'` : "";
+  const rows = nestegg.query(`
+    SELECT x.transaction_id, x.date, x.payee, x.account_id, x.account_name, x.value_cents, x.direction,
+      x.budget_account_id, b.name AS budget_account_name, x.overridden, x.category_id, c.name AS category_name
+    FROM budget_crossings x
+    LEFT JOIN v_accounts b ON b.id = x.budget_account_id
+    LEFT JOIN v_accounts c ON c.id = x.category_id
+    ${where}
+    ORDER BY x.date, x.transaction_id`);
+  const rules = nestegg.db.list("crossing_rules").map((d) => ({ account_id: Number(d.key), out: d.value.out ?? null, in: d.value.in ?? null }));
+  return {
+    crossings: rows.map((r) => ({
+      transaction_id: r.transaction_id,
+      date: r.date,
+      payee: r.payee,
+      account_id: r.account_id,
+      account_name: r.account_name,
+      budget_account_id: r.budget_account_id,
+      budget_account_name: r.budget_account_name,
+      direction: r.direction,
+      amount_cents: Math.abs(r.value_cents),
+      overridden: !!r.overridden,
+      category_id: r.category_id ?? null,
+      category_name: r.category_name ?? null,
+    })),
+    rules,
+  };
+};
+
+plugin.commands.set_crossing_rule = ({ account_id, out = null, in: into = null }) => {
+  const a = accountRow(account_id);
+  if (!a) throw new Error(`no account ${account_id}`);
+  if (a.kind !== "asset" && a.kind !== "liability") throw new Error(`${a.name} isn't a bank, card or savings account`);
+  if (covered().has(a.id)) throw new Error(`${a.name} is one of the budget's accounts; rules are for accounts outside it`);
+  const rule = { out: crossingCategory(out, "out"), in: crossingCategory(into, "in") };
+  if (rule.out === null && rule.in === null) {
+    if (nestegg.db.get("crossing_rules", String(a.id))) nestegg.db.delete("crossing_rules", String(a.id));
+  } else {
+    nestegg.db.put("crossing_rules", String(a.id), rule);
+  }
+  return { account_id: a.id, ...rule };
+};
+
+plugin.commands.set_crossing = ({ transaction_id, category_id }) => {
+  const id = Number(transaction_id);
+  const [x] = nestegg.query(`SELECT direction FROM budget_crossings WHERE transaction_id = ${id} LIMIT 1`);
+  if (!x) throw new Error(`transaction ${transaction_id} isn't a transfer between the budget's accounts and another account`);
+  if (category_id === undefined) {
+    if (nestegg.db.get("crossings", String(id))) nestegg.db.delete("crossings", String(id));
+    return { transaction_id: id, follows_rule: true };
+  }
+  const c = crossingCategory(category_id, x.direction);
+  nestegg.db.put("crossings", String(id), { category_id: c });
+  return { transaction_id: id, category_id: c };
 };
 
 plugin.commands.assign = ({ category_id, group_id }) => {
