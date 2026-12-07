@@ -1,0 +1,23 @@
+{
+  "id": "goals",
+  "name": "Savings goals",
+  "version": "0.1.0",
+  "description": "Things you're saving for, with an amount and a date: how much is set aside, how much is left, and what to save each month to get there. Each month's amount goes to budgets as a saving target for the goal's account.",
+  "kinds": [
+    "view",
+    "command"
+  ],
+  "ui": "index.html",
+  "views": {
+    "amounts": "amounts.sql"
+  },
+  "provides": {
+    "budget_amounts": "amounts"
+  },
+  "commands": {
+    "overview": "{} -> goals: each goal (goal_id, name, target_cents, due, account_id, account_name, saved_cents, left_cents, months_left, monthly_cents (what to save this month), status \"saving\"|\"done\"|\"overdue\"); accounts: each account a goal uses, with balance_cents, set_aside_cents (all its goals' saved_cents) and free_cents; candidates: asset accounts a goal can use (id, path).",
+    "save_goal": "{goal_id?, name, target_cents, due: \"2027-04-01\", account_id?, saved_cents?} -> create a goal, or change goal_id. account_id: the asset account the money is kept in (optional; without one the goal sets no budget target). saved_cents: how much is set aside for it so far (default 0).",
+    "add_to_goal": "{goal_id, amount_cents} -> set more aside for a goal (negative takes some back). Returns the goal.",
+    "delete_goal": "{goal_id} -> remove a goal. Nothing in the book changes."
+  }
+}

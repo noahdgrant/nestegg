@@ -174,6 +174,15 @@ plugin.commands.summary = ({ month }) => {
     nestegg.db.list("overrides").filter((d) => d.key.startsWith(`${month}:`)).map((d) => Number(d.key.slice(8))),
   );
   const byId = new Map(rows.map((r) => [r.category_id, r]));
+  // Amounts other plugins provide, such as a savings goal's monthly amount
+  // for its account: per category, the largest of any one plugin's total. A
+  // separate query, so it doesn't add to the summary's view expansion.
+  const provided = new Map();
+  for (const p of nestegg.query(`
+    SELECT source, category_id, SUM(amount_cents) AS cents FROM i_budget_amounts
+    WHERE month = '${month}' AND source <> 'budget' GROUP BY source, category_id`)) {
+    provided.set(p.category_id, Math.max(provided.get(p.category_id) ?? 0, p.cents));
+  }
   const depthOf = (r) => {
     let d = 0;
     for (let p = byId.get(r.parent_id); p && p.account_kind === r.account_kind; p = byId.get(p.parent_id)) d++;
@@ -183,7 +192,12 @@ plugin.commands.summary = ({ month }) => {
     for (let p = byId.get(r.parent_id); p; p = byId.get(p.parent_id)) if (p.kind) return p.category_id;
     return null;
   };
-  const shape = (r, side) => ({
+  const shape = (r, side) => {
+    // A provided amount is the target when there's no target of its own and
+    // no group's target already counts it.
+    const p = provided.get(r.category_id) ?? null;
+    const fromOthers = !r.kind && p !== null && targetedAncestor(r) === null;
+    return {
     category_id: r.category_id,
     name: r.name,
     path: r.path,
@@ -193,10 +207,11 @@ plugin.commands.summary = ({ month }) => {
     group: !!r.is_group,
     used: !!r.used,
     uncategorized: r.system_key === "uncategorized",
-    kind: r.kind ?? null,
+    kind: r.kind ?? (fromOthers ? "provided" : null),
     value: r.value ?? null,
     max: r.max ?? null,
-    amount_cents: r.amount_cents ?? null,
+    amount_cents: r.amount_cents ?? (fromOthers ? p : null),
+    provided_cents: p,
     max_cents: r.max_cents ?? null,
     // Spending in a category, or money moved into an account, this month,
     // including everything inside a group.
@@ -204,7 +219,8 @@ plugin.commands.summary = ({ month }) => {
     own_cents: r.own_cents,
     within: targetedAncestor(r),
     this_month_only: overrides.has(r.category_id),
-  });
+    };
+  };
   // Categories, and groups of them; a group with spending of its own is both.
   const categories = rows
     .filter((r) => r.account_kind === "expense")

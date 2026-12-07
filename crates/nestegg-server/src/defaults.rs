@@ -466,9 +466,16 @@ mod tests {
         );
         assert_eq!(
             page_ids(&d.0),
-            ["accounts", "review", "budget", "spending", "investments"]
+            [
+                "accounts",
+                "review",
+                "budget",
+                "spending",
+                "investments",
+                "goals"
+            ]
         );
-        assert_eq!(record(&d.0).pages.len(), 5);
+        assert_eq!(record(&d.0).pages.len(), 6);
         let again = on_start(&d.0).unwrap();
         assert!(
             again.changes().is_empty() && again.kept.is_empty(),
@@ -601,10 +608,20 @@ mod tests {
 
         let r = on_start(&d.0).unwrap();
         assert_eq!(r.installed, ["budget", "spending-chart"]);
-        assert_eq!(r.pages_added, ["budget", "spending", "investments"]);
+        assert_eq!(
+            r.pages_added,
+            ["budget", "spending", "investments", "goals"]
+        );
         assert_eq!(
             page_ids(&d.0),
-            ["accounts", "review", "budget", "spending", "investments"]
+            [
+                "accounts",
+                "review",
+                "budget",
+                "spending",
+                "investments",
+                "goals"
+            ]
         );
         let layout: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(layout["title"], "Our money");

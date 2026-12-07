@@ -1,0 +1,17 @@
+.goals { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.goal { display: flex; flex-direction: column; gap: 10px; }
+.goal-name { font-size: 17px; font-weight: 700; }
+.goal .meta { font-size: 13px; color: var(--muted); }
+.goal .amounts { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.goal .big { font-size: 22px; font-weight: 700; }
+.goal .next { background: var(--accent-soft); border-radius: var(--radius); padding: 8px 10px; font-size: 14px; }
+.goal .next.late { background: var(--warning-bg); color: var(--warning-text); }
+.progress { height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; }
+.progress > span { display: block; height: 100%; background: var(--accent); }
+.row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.row input { width: 110px; }
+.form { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; align-items: end; }
+.form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.form input, .form select { width: 100%; }
+.neg-text { color: var(--negative); }
+.table-wrap { overflow-x: auto; }
