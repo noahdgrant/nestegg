@@ -1,52 +1,83 @@
 name: release-please
 
+# Each push to main opens or updates the release pull request: the next version and the changelog,
+# worked out from the Conventional Commits on main since the last release (`feat` raises the minor
+# version, `fix` the patch; a `!` or a `BREAKING CHANGE:` footer the minor one while the version is
+# 0.x). Merging that pull request makes the tag vX.Y.Z and a GitHub release. Config:
+# release-please-config.json and .release-please-manifest.json.
+#
+# The repository secret RELEASE_PLEASE_TOKEN (a personal access token with contents and
+# pull-requests write) makes the release pull request and its commits come from a person, so CI
+# runs on them. With only the default token, GitHub holds those runs as "awaiting approval", and a
+# tag it makes starts no other workflow.
+
 on:
   push:
     branches: [main]
+  # A push event that GitHub drops leaves a release unmade; this starts the job by hand.
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
   pull-requests: write
 
-env:
-  RELEASE_BRANCH: release-please--branches--main--components--nestegg
-
 jobs:
   release-please:
+    name: Release pull request
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: googleapis/release-please-action@v4
         with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-      # release-please bumps the versions in Cargo.toml but can't update
-      # Cargo.lock, so CI's --locked builds would fail on its pull request.
-      # Bring the lock file up to date on the release branch, if there is one.
-      - name: Look for a release pull request
+  # release-please bumps the versions in Cargo.toml but can't update Cargo.lock, so CI's --locked
+  # builds would fail on its pull request. Bring the lock file up to date on the release branch.
+  lock:
+    name: Cargo.lock of the release pull request
+    needs: release-please
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BRANCH: release-please--branches--main--components--nestegg
+    steps:
+      - name: Is there a release pull request?
         id: branch
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
         run: |
-          if gh api "repos/${{ github.repository }}/branches/$RELEASE_BRANCH" --silent 2>/dev/null; then
+          if gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" > /dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No release pull request: nothing to do."
           fi
-      - if: steps.branch.outputs.exists == 'true'
-        uses: actions/checkout@v5
+
+      - uses: actions/checkout@v5
+        if: steps.branch.outputs.exists == 'true'
         with:
-          ref: ${{ env.RELEASE_BRANCH }}
-      - if: steps.branch.outputs.exists == 'true'
-        uses: dtolnay/rust-toolchain@stable
+          ref: ${{ env.BRANCH }}
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.branch.outputs.exists == 'true'
+
       - name: Update Cargo.lock on the release branch
         if: steps.branch.outputs.exists == 'true'
         run: |
           cargo update --workspace
-          if git diff --quiet Cargo.lock; then
-            echo "Cargo.lock is already up to date"
+          if git diff --quiet -- Cargo.lock; then
+            echo "Cargo.lock is already up to date."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore: update Cargo.lock" Cargo.lock
-          git push origin "HEAD:$RELEASE_BRANCH"
+          git commit -m "chore: update Cargo.lock" -- Cargo.lock
+          git push origin "HEAD:$BRANCH"
+          # The pushed lock must be one that `--locked` accepts.
+          cargo metadata --locked --format-version 1 > /dev/null
