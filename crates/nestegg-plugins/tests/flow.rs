@@ -1182,6 +1182,159 @@ fn a_budget_can_cover_only_some_accounts() {
 }
 
 #[test]
+fn transfers_across_the_budgets_edge_count_as_chosen() {
+    let (_d, mut host, joint, food, _gas, pay) = setup("budget-crossings");
+    let account = |host: &mut Host, name: &str, kind: &str| {
+        id(&act(
+            host,
+            json!({"action": "account.create", "name": name, "kind": kind}),
+        ))
+    };
+    let mine = account(&mut host, "My chequing", "asset");
+    let fun = account(&mut host, "Fun money", "expense");
+    let contrib = account(&mut host, "From my account", "income");
+    let txn = |host: &mut Host, day: &str, from: i64, cents: i64, to: i64| -> i64 {
+        id(&act(
+            host,
+            json!({"action": "transaction.create", "date": format!("2026-12-{day}"), "payee": "x", "account_id": from, "amount_cents": cents, "category_id": to}),
+        ))
+    };
+    txn(&mut host, "01", joint, 400_000, pay);
+    txn(&mut host, "02", joint, -30_000, food);
+    txn(&mut host, "03", joint, -40_000, mine); // fun money
+    let payback = txn(&mut host, "04", joint, -150_000, mine); // paying me back
+    txn(&mut host, "05", mine, -100_000, joint); // into the joint account
+    let grocery = txn(&mut host, "06", mine, -5_000, food);
+
+    let budget = |host: &mut Host, cmd: &str, args: Value| -> Result<Value, String> {
+        let out = host
+            .command(Ctx::user(), "budget", cmd, args)
+            .map_err(|e| e.to_string())?;
+        assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+        Ok(out.result)
+    };
+    let summary = |host: &mut Host| {
+        let s = budget(host, "summary", json!({"month": "2026-12"})).unwrap();
+        (
+            s["spent_cents"].as_i64().unwrap(),
+            s["income_actual_cents"].as_i64().unwrap(),
+        )
+    };
+    // Nothing crosses an edge until the budget covers only some accounts.
+    let x = budget(&mut host, "crossings", json!({})).unwrap();
+    assert_eq!(x["crossings"], json!([]));
+
+    budget(&mut host, "set_accounts", json!({"account_ids": [joint]})).unwrap();
+    let x = budget(&mut host, "crossings", json!({"month": "2026-12"})).unwrap();
+    let list = x["crossings"].as_array().unwrap();
+    assert_eq!(list.len(), 3);
+    assert_eq!(list[0]["direction"], "out");
+    assert_eq!(list[0]["amount_cents"], 40_000);
+    assert_eq!(list[0]["account_name"], "My chequing");
+    assert_eq!(list[0]["budget_account_name"], "Chequing");
+    assert!(list[0]["category_id"].is_null());
+    assert_eq!(list[2]["direction"], "in");
+    assert_eq!(summary(&mut host), (30_000, 400_000));
+
+    // Money to my account is fun money, except the payback.
+    budget(
+        &mut host,
+        "set_crossing_rule",
+        json!({"account_id": mine, "out": fun}),
+    )
+    .unwrap();
+    assert_eq!(summary(&mut host), (220_000, 400_000));
+    budget(
+        &mut host,
+        "set_crossing",
+        json!({"transaction_id": payback, "category_id": null}),
+    )
+    .unwrap();
+    assert_eq!(summary(&mut host), (70_000, 400_000));
+    let s = budget(&mut host, "summary", json!({"month": "2026-12"})).unwrap();
+    let fun_row = s["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["category_id"] == fun)
+        .unwrap()
+        .clone();
+    assert_eq!(fun_row["spent_cents"], 40_000);
+    let x = budget(&mut host, "crossings", json!({"month": "2026-12"})).unwrap();
+    assert_eq!(x["crossings"][0]["category_name"], "Fun money");
+    assert_eq!(x["crossings"][1]["overridden"], true);
+    assert!(x["crossings"][1]["category_id"].is_null());
+    // Following the rule again, then not.
+    budget(
+        &mut host,
+        "set_crossing",
+        json!({"transaction_id": payback}),
+    )
+    .unwrap();
+    assert_eq!(summary(&mut host), (220_000, 400_000));
+    budget(
+        &mut host,
+        "set_crossing",
+        json!({"transaction_id": payback, "category_id": null}),
+    )
+    .unwrap();
+
+    // Money from my account can count as income.
+    budget(
+        &mut host,
+        "set_crossing_rule",
+        json!({"account_id": mine, "out": fun, "in": contrib}),
+    )
+    .unwrap();
+    assert_eq!(summary(&mut host), (70_000, 500_000));
+
+    // The Spending page sees it the same way.
+    let rows = host
+        .book()
+        .query(&format!(
+            "SELECT SUM(value_cents) AS c FROM i_budget_postings WHERE account_id = {fun}"
+        ))
+        .unwrap()
+        .rows;
+    assert_eq!(rows[0]["c"], 40_000);
+
+    let err = budget(
+        &mut host,
+        "set_crossing_rule",
+        json!({"account_id": joint, "out": fun}),
+    )
+    .unwrap_err();
+    assert!(err.contains("one of the budget's accounts"), "{err}");
+    let err = budget(
+        &mut host,
+        "set_crossing_rule",
+        json!({"account_id": mine, "out": contrib}),
+    )
+    .unwrap_err();
+    assert!(err.contains("isn't a spending category"), "{err}");
+    let err = budget(
+        &mut host,
+        "set_crossing",
+        json!({"transaction_id": grocery, "category_id": fun}),
+    )
+    .unwrap_err();
+    assert!(err.contains("isn't a transfer between"), "{err}");
+
+    // Balances don't change: the transfers are still transfers.
+    let bal = host
+        .book()
+        .query(&format!(
+            "SELECT balance_cents FROM v_balances WHERE account_id = {mine}"
+        ))
+        .unwrap()
+        .rows;
+    assert_eq!(bal[0]["balance_cents"], 40_000 + 150_000 - 100_000 - 5_000);
+
+    budget(&mut host, "set_crossing_rule", json!({"account_id": mine})).unwrap();
+    assert_eq!(summary(&mut host), (30_000, 400_000));
+}
+
+#[test]
 fn a_transfer_imported_from_both_accounts_becomes_one() {
     let (_d, mut host, chq, _food, _gas, _pay) = setup("transfers");
     let visa = id(&act(

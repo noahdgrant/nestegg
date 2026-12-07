@@ -1,7 +1,7 @@
 {
   "id": "budget",
   "name": "Budget",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Monthly targets for spending categories, groups of them, and accounts you save into: a percent of income or a fixed amount, or a range, compared with what you spent and saved. A budget can cover only some accounts, such as the joint ones.",
   "kinds": [
     "view",
@@ -17,11 +17,13 @@
   "views": {
     "amounts": "amounts.sql",
     "accounts": "accounts.sql",
-    "postings": "postings.sql"
+    "postings": "postings.sql",
+    "crossings": "crossings.sql"
   },
   "provides": {
     "budget_amounts": "amounts",
-    "budget_accounts": "accounts"
+    "budget_accounts": "accounts",
+    "budget_postings": "postings"
   },
   "commands": {
     "summary": "{month: \"2026-12\"} -> the month's income base; categories: every spending category and group (group, depth, parent_id) with its target (kind, value, max), amount_cents and max_cents, spent_cents (a group's includes everything in it), within (the group whose target counts it) and this_month_only; saving: the same for asset and liability accounts with saved_cents (net money moved in this month); totals budgeted_cents, budgeted_max_cents, spent_cents, saving_target_cents, saved_cents, unbudgeted_cents.",
@@ -36,7 +38,10 @@
     "save_plan": "{plan_id?, name, description?, items: [{item, side, kind?, value, max?, about?}]} -> create a custom plan, or replace the custom plan plan_id. kind \"percent\" (default; value is a % of income) or \"fixed\" (value is cents per month); max makes a range. Percents must add up to 100% or less.",
     "delete_plan": "{plan_id} -> delete a custom plan. Groups and targets it set up stay.",
     "accounts": "{} -> which accounts the budget covers: chosen (false means every account), ids (the chosen ones), and accounts: every asset and liability account (id, name, path, kind, parent_id) with covered (chosen, or inside a chosen group).",
-    "set_accounts": "{account_ids: [id, ...] | null} -> the bank, card and savings accounts the budget covers; null covers every account. Only transactions touching a covered account count: spending, income (for percent targets) and saving. The saving list shows only covered accounts. Applying a plan adds its saving groups."
+    "set_accounts": "{account_ids: [id, ...] | null} -> the bank, card and savings accounts the budget covers; null covers every account. Only transactions touching a covered account count: spending, income (for percent targets) and saving. The saving list shows only covered accounts. Applying a plan adds its saving groups.",
+    "crossings": "{month?: \"2026-11\"} -> transfers between the budget's accounts and other bank, card or savings accounts (only when the budget covers some accounts): transaction_id, date, payee, account_id/account_name (the other account), budget_account_id/name, direction \"out\" (money left the budget) or \"in\", amount_cents, category_id/category_name (what the budget counts it as; null: nothing), overridden (its own choice rather than the rule). Also rules: [{account_id, out, in}].",
+    "set_crossing_rule": "{account_id, out?: category_id|null, in?: category_id|null} -> what transfers to (out) or from (in) an account outside the budget count as, e.g. transfers to a personal chequing account count as Fun money. out is a spending category; in an income or spending category; null counts nothing. Both null removes the rule.",
+    "set_crossing": "{transaction_id, category_id?: id|null} -> what one such transfer counts as, instead of the rule: a category, or null for nothing. Without category_id it follows the rule again."
   },
   "uses": {
     "budget_plans": [

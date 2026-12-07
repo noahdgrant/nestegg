@@ -533,16 +533,81 @@ function accountsCard(a) {
   );
 }
 
+/** Transfers between the budget's accounts and the others: what they count as. */
+function crossingsCard(a, x, cats) {
+  const outside = a.accounts.filter((acc) => !acc.covered);
+  if (!a.chosen || !outside.length) return null;
+  const labels = nestegg.accountLabels([...a.accounts, ...cats].map((c) => ({ id: c.id, path: c.path })));
+  const name = (id) => labels.get(id) ?? `account ${id}`;
+  const options = (kinds, value) =>
+    kinds.map(([label, kind]) =>
+      el("optgroup", { label }, cats.filter((c) => c.kind === kind).map((c) =>
+        el("option", { value: c.id, selected: String(value) === String(c.id) }, name(c.id)))));
+  const spending = [["Spending", "expense"]];
+  const both = [["Income", "income"], ["Spending", "expense"]];
+  const ruleFor = new Map(x.rules.map((r) => [r.account_id, r]));
+  const ruleRow = (acc) => {
+    const r = ruleFor.get(acc.id) ?? { out: null, in: null };
+    const pick = (dir, kinds) => {
+      const sel = el("select", { "aria-label": `Transfers ${dir === "out" ? "to" : "from"} ${name(acc.id)} count as` },
+        el("option", { value: "", selected: r[dir] === null }, "Not counted"), options(kinds, r[dir]));
+      sel.addEventListener("change", () =>
+        run("set_crossing_rule", { account_id: acc.id, ...r, [dir]: sel.value === "" ? null : Number(sel.value) }));
+      return sel;
+    };
+    return el("div", { class: "rule-row" },
+      el("strong", {}, name(acc.id)),
+      el("label", {}, el("span", { class: "muted" }, "Money to it counts as"), pick("out", spending)),
+      el("label", {}, el("span", { class: "muted" }, "Money from it counts as"), pick("in", both)));
+  };
+  const row = (t) => {
+    const rule = ruleFor.get(t.account_id)?.[t.direction] ?? null;
+    const current = t.overridden ? (t.category_id === null ? "none" : String(t.category_id)) : "rule";
+    const sel = el("select", { "aria-label": `${t.payee} on ${t.date} counts as` },
+      el("option", { value: "rule", selected: current === "rule" }, `As the rule: ${rule === null ? "not counted" : name(rule)}`),
+      el("option", { value: "none", selected: current === "none" }, "Not counted"),
+      options(t.direction === "out" ? spending : both, t.overridden ? t.category_id : null));
+    sel.addEventListener("change", () =>
+      run("set_crossing", sel.value === "rule" ? { transaction_id: t.transaction_id }
+        : { transaction_id: t.transaction_id, category_id: sel.value === "none" ? null : Number(sel.value) }));
+    return el("tr", {},
+      el("td", { class: "muted" }, t.date),
+      el("td", {}, t.payee, el("div", { class: "muted small" },
+        `${name(t.budget_account_id)} ${t.direction === "out" ? "→" : "←"} ${name(t.account_id)}`)),
+      el("td", { class: "num" }, `${t.direction === "out" ? "−" : "+"}${moneyText(t.amount_cents)}`),
+      el("td", {}, sel));
+  };
+  return el(
+    "div",
+    { class: "card stack" },
+    el("strong", {}, "Money in and out of the budget"),
+    el("p", { class: "muted", style: "margin:0" },
+      "Transfers between the budget's accounts and your other accounts. Say what they count as for each account, such as money to your own chequing counting as Fun money, and change any one transfer below. The transfers themselves stay as they are."),
+    el("div", { class: "stack", style: "gap:6px" }, outside.map(ruleRow)),
+    x.crossings.length
+      ? el("table", { class: "data" },
+          el("thead", {}, el("tr", {}, el("th", {}, "Date"), el("th", {}, "Transfer"), el("th", { class: "num" }, "Amount"), el("th", {}, "Counts as"))),
+          el("tbody", {}, x.crossings.map(row)))
+      : el("p", { class: "muted", style: "margin:0" }, `No transfers in or out of the budget in ${monthName(month)}.`),
+  );
+}
+
 async function render() {
   const app = document.getElementById("app");
   let s;
   let p;
   let a;
+  let x;
+  let cats;
   try {
     [s, p, a] = await Promise.all([
       nestegg.command("summary", { month }),
       nestegg.command("plans", {}),
       nestegg.command("accounts", {}),
+    ]);
+    [x, cats] = await Promise.all([
+      nestegg.command("crossings", { month }),
+      nestegg.query(`SELECT id, path, kind FROM v_accounts WHERE kind IN ('expense', 'income') AND archived = 0 AND system_key IS NULL ORDER BY path`),
     ]);
   } catch (e) {
     app.replaceChildren(header(), el("div", { class: "empty" }, e.message));
@@ -590,6 +655,7 @@ async function render() {
         )
       : "",
     ...savingSection(s, byId),
+    crossingsCard(a, x, cats) ?? "",
   );
 }
 
