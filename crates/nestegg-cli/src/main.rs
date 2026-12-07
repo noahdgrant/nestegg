@@ -228,7 +228,7 @@ enum SkillCommand {
     Show,
 }
 
-const SKILL: &str = include_str!("../../../skills/nestegg/SKILL.md");
+const SKILL: &str = include_str!("../skills/nestegg/SKILL.md");
 
 /// Default skills folders: Claude's, and the shared one Codex reads.
 fn default_skill_dirs() -> Result<Vec<PathBuf>> {

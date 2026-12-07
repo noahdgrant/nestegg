@@ -3,6 +3,9 @@ name = "nestegg-plugins"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Nestegg's plugin host: sandboxed JavaScript plugins and the default plugins"
+repository.workspace = true
+categories = ["finance"]
 
 [dependencies]
 nestegg-core.workspace = true

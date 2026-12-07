@@ -83,7 +83,7 @@ Playwright download in `~/.cache/ms-playwright` also works.
 its columns, the installed plugins with their commands, and how to write plugins, pages and layouts. The app
 also writes it to `~/.config/nestegg/AGENTS.md` (with a `CLAUDE.md` that includes it) for agents
 started in that folder. Its fixed text is [crates/nestegg-server/guide.md](crates/nestegg-server/guide.md);
-the skill is [skills/nestegg/SKILL.md](skills/nestegg/SKILL.md).
+the skill is [crates/nestegg-cli/skills/nestegg/SKILL.md](crates/nestegg-cli/skills/nestegg/SKILL.md).
 
 ## Moving from GnuCash
 
@@ -100,10 +100,45 @@ rates with them. Not imported: investments (stock and mutual fund accounts), sch
 transactions, budgets and business records; the report lists what was skipped. SQLite books need
 to be saved as XML first (File > Save As).
 
+## Install
+
+Download the archive for your computer from the
+[latest release](https://github.com/noahdgrant/nestegg/releases/latest), unpack it, and put
+`nestegg` (`nestegg.exe` on Windows) somewhere on your `PATH`:
+
+| Computer | Archive |
+| --- | --- |
+| Linux (x86-64) | `nestegg-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux (ARM64) | `nestegg-<version>-aarch64-unknown-linux-gnu.tar.gz` |
+| Mac with Apple silicon | `nestegg-<version>-aarch64-apple-darwin.tar.gz` |
+| Mac with an Intel chip | `nestegg-<version>-x86_64-apple-darwin.tar.gz` |
+| Windows | `nestegg-<version>-x86_64-pc-windows-msvc.zip` |
+
+```sh
+tar xzf nestegg-*.tar.gz
+sudo mv nestegg-*/nestegg /usr/local/bin/    # or ~/.local/bin
+nestegg --version
+```
+
+The binaries aren't signed. On a Mac, macOS blocks a downloaded binary the first time; clear the
+quarantine flag with `xattr -d com.apple.quarantine /usr/local/bin/nestegg`. On Windows,
+SmartScreen may warn; choose More info > Run anyway. Each archive has a `.sha256` file to check it
+against.
+
+With a Rust toolchain you can install from crates.io instead, or build this checkout:
+
+```sh
+cargo install nestegg --locked
+cargo install --locked --path crates/nestegg-cli    # from a clone
+```
+
+The screenshot command uses a browser you already have (Chrome, Chromium or Edge); everything
+else needs nothing besides the binary.
+
 ## Run the app
 
 ```sh
-cargo run -q -- serve          # http://127.0.0.1:7420/
+nestegg serve          # http://127.0.0.1:7420/
 ```
 
 The book lives at `~/.local/share/nestegg/book.sqlite` and plugins and layouts in `~/.config/nestegg`
@@ -123,24 +158,24 @@ show its page; its files and data are kept. The list is `disabled_plugins` in `s
 
 ```sh
 export NESTEGG_BOOK=/tmp/demo.sqlite NESTEGG_CONFIG=/tmp/demo-config
-cargo run -q -- action account.create '{"name":"Chequing","kind":"asset"}'      # id 2
-cargo run -q -- action account.create '{"name":"Groceries","kind":"expense"}'   # id 3
+nestegg action account.create '{"name":"Chequing","kind":"asset"}'      # id 2
+nestegg action account.create '{"name":"Groceries","kind":"expense"}'   # id 3
 
 # First import for an account needs the column mapping; it's saved after that.
-cargo run -q -- import bank.csv --account 2 \
+nestegg import bank.csv --account 2 \
   --mapping '{"date":"Date","amount":"Amount","payee":"Description"}'
 
-cargo run -q -- run import-review list
-cargo run -q -- run import-review approve '{"transaction_id":1,"category_id":3}'
-cargo run -q -- run import-review approve_all '{"min_confidence":0.8}'
+nestegg run import-review list
+nestegg run import-review approve '{"transaction_id":1,"category_id":3}'
+nestegg run import-review approve_all '{"min_confidence":0.8}'
 
-cargo run -q -- query "SELECT date, payee, amount_cents, category_name FROM v_transactions"
-cargo run -q -- balances
-cargo run -q -- undo
+nestegg query "SELECT date, payee, amount_cents, category_name FROM v_transactions"
+nestegg balances
+nestegg undo
 ```
 
 Amounts are whole numbers of the currency's smallest unit: cents for most, yen for JPY (columns are still named `_cents`). In simple form the amount is from the account's side: negative is money out.
-See [plugins/generic-csv/main.js](plugins/generic-csv/main.js) for every mapping option (debit/credit columns,
+See [generic-csv/main.js](crates/nestegg-plugins/plugins/generic-csv/main.js) for every mapping option (debit/credit columns,
 date formats, credit cards that show purchases as positive, and so on).
 
 ## Writing a plugin
@@ -196,12 +231,20 @@ provides `suggestions` and the review queue uses it, so another classifier can b
 - `crates/nestegg-plugins`: plugin host (QuickJS sandbox, permissions, event delivery)
 - `crates/nestegg-server`: local web server, shell page and UI kit (`web/`), agent guide
 - `crates/nestegg-cli`: the `nestegg` binary (CLI and `serve`; MCP later)
-- `skills/nestegg`: the agent skill
-- `plugins/`, `layouts/`: defaults, copied into the config folder when missing
+- `crates/nestegg-gnucash`: the GnuCash import
+- `crates/nestegg-cli/skills/nestegg`: the agent skill
+- `crates/nestegg-plugins/plugins/`, `crates/nestegg-server/layouts/`: the default plugins and
+  layout, built into the binary and copied into the config folder when missing
 
 ## Contributing
+
+Work from a clone with `cargo run -q -- <command>` in place of `nestegg <command>`.
 
 CI runs `cargo fmt --check`, `cargo clippy -- -D warnings` and the tests on every push and pull request.
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`,
 `docs:`, `ci:` ...): release-please reads them to open a release pull request with the next version
 and changelog, and merging that pull request tags the release.
+
+## License
+
+[MIT](LICENSE)

@@ -3,6 +3,11 @@ name = "nestegg"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Household finance app: a double-entry ledger with plugins, a local web UI and a CLI that AI agents can drive"
+repository.workspace = true
+categories = ["command-line-utilities", "finance"]
+keywords = ["finance", "budget", "accounting", "ledger", "household"]
+readme = "../../README.md"
 
 [dependencies]
 anyhow = "1.0.105"
