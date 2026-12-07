@@ -158,11 +158,13 @@ pub fn ledger(book: &Book, out: &mut impl Write) -> Result<()> {
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     // The format hledger shows each commodity in: its number of decimals.
+    // hledger needs a point even with none ("1000." for yen).
     for (c, places) in &currencies {
         writeln!(
             out,
-            "commodity {} {}",
+            "commodity {}{} {}",
             decimal(1000 * 10i64.pow(*places), *places),
+            if *places == 0 { "." } else { "" },
             commodity(c)
         )
         .map_err(io)?;

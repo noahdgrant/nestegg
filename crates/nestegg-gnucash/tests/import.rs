@@ -489,7 +489,7 @@ fn a_ledger_export_loads_in_hledger_with_the_same_balances() {
         "{journal}"
     );
 
-    assert!(journal.contains("commodity 1000 JPY"), "{journal}");
+    assert!(journal.contains("commodity 1000. JPY"), "{journal}");
     assert!(
         journal.contains("Assets:Japan  109890 JPY @@ 1000.00 CAD"),
         "{journal}"
