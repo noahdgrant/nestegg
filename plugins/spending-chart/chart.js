@@ -11,6 +11,9 @@ let range = 12; // months shown; 0 = all
 // When a budget covers only some accounts: "budget" shows spending through
 // those, "all" shows everything.
 let accounts = "budget";
+// "category": each category; "group": each top-level group, such as a plan's
+// Fixed costs or Giving. Starts on groups when there are any.
+let level = null;
 const hidden = new Set();
 let data = null;
 
@@ -36,12 +39,34 @@ function niceScale(max) {
 async function load() {
   const [{ n: chosen }] = await nestegg.query(`SELECT COUNT(*) AS n FROM i_budget_accounts WHERE chosen = 1`);
   const scoped = chosen > 0 && accounts === "budget";
-  const rows = await nestegg.query(`
+  const raw = await nestegg.query(`
     SELECT substr(p.date, 1, 7) AS month, p.account_id AS category_id, p.account_name AS name,
            a.path, a.system_key = 'uncategorized' AS uncategorized, SUM(p.value_cents) AS cents
     FROM ${scoped ? "i_budget_postings" : "v_postings"} p JOIN v_accounts a ON a.id = p.account_id
     WHERE p.account_kind = 'expense'
     GROUP BY 1, 2 ORDER BY 1`);
+  const tops = await nestegg.query(`
+    SELECT a.id, a.name, a.system_key = 'uncategorized' AS uncategorized,
+           EXISTS (SELECT 1 FROM v_accounts c WHERE c.parent_id = a.id AND c.archived = 0) AS is_group
+    FROM v_accounts a WHERE a.kind = 'expense' AND a.parent_id IS NULL`);
+  const hasGroups = tops.some((t) => t.is_group);
+  if (level === null) level = hasGroups ? "group" : "category";
+  let rows = raw;
+  if (level === "group") {
+    // Roll each category up into its top-level group.
+    const byName = new Map(tops.map((t) => [t.name, t]));
+    const sums = new Map();
+    for (const r of raw) {
+      const top = byName.get(r.path.split(":")[0]);
+      const id = top?.id ?? r.category_id;
+      const k = `${r.month}|${id}`;
+      const row = sums.get(k) ?? { month: r.month, category_id: id, name: top?.name ?? r.name, path: top?.name ?? r.path,
+        uncategorized: top ? top.uncategorized : r.uncategorized, cents: 0 };
+      row.cents += r.cents;
+      sums.set(k, row);
+    }
+    rows = [...sums.values()];
+  }
   // Several budget plugins could provide amounts; take the largest per category.
   const budgets = await nestegg.query(`
     SELECT month, SUM(amount_cents) AS cents FROM (
@@ -78,7 +103,7 @@ async function load() {
     cell.set(k, (cell.get(k) ?? 0) + r.cents);
   }
   const budget = new Map(budgets.map((b) => [b.month, b.cents]));
-  data = { months, cats, cell, budget, hasBudget: months.some((m) => budget.has(m)), chosen: chosen > 0 };
+  data = { months, cats, cell, budget, hasBudget: months.some((m) => budget.has(m)), chosen: chosen > 0, hasGroups };
 }
 
 function legend() {
@@ -195,7 +220,16 @@ function draw() {
         el("option", { value: "all", selected: accounts === "all" }, "All accounts"),
       )
     : null;
-  const head = el("div", { class: "row" }, el("h2", { style: "margin:0" }, "Spending by category"), el("span", { class: "spacer" }), which, picker);
+  const by = data.hasGroups
+    ? el(
+        "select",
+        { "aria-label": "Show spending by", onchange: async (e) => ((level = e.target.value), hidden.clear(), await load(), draw()) },
+        el("option", { value: "group", selected: level === "group" }, "By group"),
+        el("option", { value: "category", selected: level === "category" }, "By category"),
+      )
+    : null;
+  const title = level === "group" ? "Spending by group" : "Spending by category";
+  const head = el("div", { class: "row" }, el("h2", { style: "margin:0" }, title), el("span", { class: "spacer" }), by, which, picker);
   if (!data.months.length) {
     app.replaceChildren(head, el("div", { class: "empty" }, "No spending yet. Import a bank file or add transactions."));
     return;
