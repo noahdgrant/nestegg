@@ -49,6 +49,8 @@ Working today (milestones 1 to 6):
   it's worth, growth, value over time, an Update value box, and TFSA/RRSP/FHSA contribution room),
   `goals` (a Goals page: what you're saving for, by when, how much is set aside, and what to save each month;
   each month's amount becomes a saving target for the goal's account in the budget),
+  `exchange-rates` (an Exchange rates page: each other currency's latest rate and history, from
+  rates you set and from transfers between currencies, with a form to add, change or remove rates),
   `transfer-matcher` (merges a transfer between your own accounts that was imported from both
   accounts' CSVs, such as a card payment, into one transaction so it isn't counted twice),
   and three budget plans to start from on the Budget page: `conscious-spending-plan` (from Ramit

@@ -1,0 +1,11 @@
+{
+  "id": "exchange-rates",
+  "name": "Exchange rates",
+  "version": "0.1.0",
+  "description": "Exchange rates for accounts in other currencies than the book's: the rates you set and the ones your transfers between currencies imply, with a form to add, change or remove set rates.",
+  "kinds": ["view"],
+  "ui": "index.html",
+  "permissions": {
+    "actions": ["price.set", "price.delete"]
+  }
+}

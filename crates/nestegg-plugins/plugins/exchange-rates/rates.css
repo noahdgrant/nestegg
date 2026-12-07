@@ -1,0 +1,15 @@
+.currencies { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; align-items: start; }
+.cur-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.cur-code { font-size: 17px; font-weight: 700; }
+.latest { font-size: 22px; font-weight: 700; }
+.meta { font-size: 13px; color: var(--muted); }
+.form { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; align-items: end; }
+.form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.form input, .form select { width: 100%; }
+.form label.wide { grid-column: span 2; }
+.rate-input { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--text); }
+.rate-input input { width: 120px; flex: none; }
+td.actions { white-space: nowrap; text-align: right; }
+table.data td, table.data th { white-space: nowrap; }
+.form .actions-cell { display: flex; align-items: end; }
+td.actions .btn { padding-left: 6px; padding-right: 6px; }
