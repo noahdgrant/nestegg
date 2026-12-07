@@ -29,9 +29,13 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Install hledger
+        run: sudo apt-get update -q && sudo apt-get install -y -q hledger
       - name: Test
-        # The screenshot tests drive the runner's Chrome; naming it stops
-        # them from skipping quietly if detection ever misses it.
+        # The screenshot tests drive the runner's Chrome and the export test
+        # loads a journal in hledger; naming them stops those tests from
+        # skipping quietly if detection ever misses them.
         run: |
           export NESTEGG_BROWSER="$(command -v google-chrome)"
+          export NESTEGG_HLEDGER="$(command -v hledger)"
           cargo test --workspace --locked

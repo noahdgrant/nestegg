@@ -8,6 +8,7 @@ mod actions;
 pub mod backup;
 mod book;
 mod error;
+pub mod export;
 mod model;
 mod schema;
 

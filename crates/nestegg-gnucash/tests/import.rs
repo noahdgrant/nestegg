@@ -419,3 +419,134 @@ fn accounts_in_other_currencies_keep_their_amounts_and_values() {
     assert_eq!(bal["balance_cents"], 100800);
     assert_eq!(bal["book_cents"], 141120, "at the latest rate, 1.40");
 }
+
+/// hledger, if there is one: `NESTEGG_HLEDGER` names it (CI sets it, so the
+/// test can't skip there by accident), otherwise `hledger` on the PATH.
+fn hledger() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("NESTEGG_HLEDGER") {
+        return Some(p.into());
+    }
+    std::process::Command::new("hledger")
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|_| "hledger".into())
+}
+
+#[test]
+fn a_ledger_export_loads_in_hledger_with_the_same_balances() {
+    let extra = [
+        account("usint", "US Interest", "INCOME", Some("inc"), "USD", ""),
+        txn(
+            "2026-11-07",
+            "To US savings",
+            "CAD",
+            "",
+            &[
+                ("usd", "140000/100|100000/100", 'n'),
+                ("chq", "-140000/100", 'n'),
+            ],
+        ),
+        txn(
+            "2026-12-01",
+            "More US interest",
+            "USD",
+            "",
+            &[("usd", "300/100", 'n'), ("usint", "-300/100", 'n')],
+        ),
+    ]
+    .concat();
+    let g = read_file(book_xml(&extra).as_bytes()).unwrap();
+    let mut book = Book::open_in_memory().unwrap();
+    import(&mut book, &g, &ctx(), false).unwrap();
+
+    let mut journal = Vec::new();
+    nestegg_core::export::ledger(&book, &mut journal).unwrap();
+    let journal = String::from_utf8(journal).unwrap();
+    assert!(journal.contains("P 2026-11-01 USD 1.39 CAD"), "{journal}");
+    assert!(
+        journal.contains("account Assets:US Savings  ; type: Asset"),
+        "{journal}"
+    );
+    assert!(
+        journal.contains("Assets:US Savings  1000.00 USD @@ 1400.00 CAD"),
+        "{journal}"
+    );
+
+    let mut csv = Vec::new();
+    nestegg_core::export::csv(&book, &mut csv).unwrap();
+    let csv = String::from_utf8(csv).unwrap();
+    assert!(
+        csv.lines().any(|l| l.starts_with("2026-11-07,")
+            && l.contains(",Assets:US Savings,asset,1000.00,USD,1400.00,CAD,")),
+        "{csv}"
+    );
+
+    let Some(hledger) = hledger() else {
+        eprintln!("skipped the hledger check: no hledger found");
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("nestegg-export-{}.journal", std::process::id()));
+    std::fs::write(&path, &journal).unwrap();
+    let out = std::process::Command::new(&hledger)
+        .arg("-f")
+        .arg(&path)
+        .args([
+            "balance",
+            "--flat",
+            "--empty",
+            "--no-total",
+            "-O",
+            "csv",
+            "--layout",
+            "bare",
+        ])
+        .output()
+        .expect("running hledger");
+    assert!(
+        out.status.success(),
+        "hledger rejected the journal:\n{}\n{journal}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let strict = std::process::Command::new(&hledger)
+        .arg("-f")
+        .arg(&path)
+        .args(["check", "--strict"])
+        .output()
+        .expect("running hledger");
+    assert!(
+        strict.status.success(),
+        "hledger check --strict:\n{}",
+        String::from_utf8_lossy(&strict.stderr)
+    );
+    // "account","commodity","balance" rows, one per account and commodity.
+    let mut theirs = std::collections::BTreeMap::new();
+    for line in String::from_utf8(out.stdout).unwrap().lines().skip(1) {
+        let cols: Vec<String> = line
+            .split(',')
+            .map(|c| c.trim_matches('"').to_string())
+            .collect();
+        let cents = (cols[2].parse::<f64>().unwrap() * 100.0).round() as i64;
+        if cents != 0 {
+            theirs.insert((cols[0].clone(), cols[1].clone()), cents);
+        }
+    }
+    let mut ours = std::collections::BTreeMap::new();
+    for r in rows(
+        &book,
+        "SELECT a.path, a.currency, b.balance_cents FROM v_balances b JOIN v_accounts a ON a.id = b.account_id
+         WHERE b.balance_cents <> 0",
+    ) {
+        ours.insert(
+            (
+                r["path"].as_str().unwrap().to_string(),
+                r["currency"].as_str().unwrap().to_string(),
+            ),
+            r["balance_cents"].as_i64().unwrap(),
+        );
+    }
+    let _ = std::fs::remove_file(&path);
+    assert!(!ours.is_empty());
+    assert_eq!(theirs, ours);
+}
