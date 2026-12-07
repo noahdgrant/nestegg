@@ -17,28 +17,23 @@
         },
         {
           "type": "toml",
-          "path": "Cargo.lock",
-          "jsonpath": "$.package[?(@.name==='nestegg')].version"
+          "path": "Cargo.toml",
+          "jsonpath": "$.workspace.dependencies['nestegg-core'].version"
         },
         {
           "type": "toml",
-          "path": "Cargo.lock",
-          "jsonpath": "$.package[?(@.name==='nestegg-core')].version"
+          "path": "Cargo.toml",
+          "jsonpath": "$.workspace.dependencies['nestegg-gnucash'].version"
         },
         {
           "type": "toml",
-          "path": "Cargo.lock",
-          "jsonpath": "$.package[?(@.name==='nestegg-plugins')].version"
+          "path": "Cargo.toml",
+          "jsonpath": "$.workspace.dependencies['nestegg-plugins'].version"
         },
         {
           "type": "toml",
-          "path": "Cargo.lock",
-          "jsonpath": "$.package[?(@.name==='nestegg-server')].version"
-        },
-        {
-          "type": "toml",
-          "path": "Cargo.lock",
-          "jsonpath": "$.package[?(@.name==='nestegg-gnucash')].version"
+          "path": "Cargo.toml",
+          "jsonpath": "$.workspace.dependencies['nestegg-server'].version"
         }
       ]
     }

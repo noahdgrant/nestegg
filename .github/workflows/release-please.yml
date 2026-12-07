@@ -8,6 +8,9 @@ permissions:
   contents: write
   pull-requests: write
 
+env:
+  RELEASE_BRANCH: release-please--branches--main--components--nestegg
+
 jobs:
   release-please:
     runs-on: ubuntu-latest
@@ -16,3 +19,31 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      # release-please bumps the versions in Cargo.toml but can't update
+      # Cargo.lock, so CI's --locked builds would fail on its pull request.
+      # Bring the lock file up to date on the release branch, if there is one.
+      - name: Look for a release pull request
+        id: branch
+        run: |
+          if git ls-remote --exit-code --heads "https://github.com/${{ github.repository }}" "$RELEASE_BRANCH" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.branch.outputs.exists == 'true'
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_BRANCH }}
+      - if: steps.branch.outputs.exists == 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Update Cargo.lock on the release branch
+        if: steps.branch.outputs.exists == 'true'
+        run: |
+          cargo update --workspace
+          if git diff --quiet Cargo.lock; then
+            echo "Cargo.lock is already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: update Cargo.lock" Cargo.lock
+          git push origin "HEAD:$RELEASE_BRANCH"
