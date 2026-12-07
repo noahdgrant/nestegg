@@ -8,6 +8,9 @@ const HEIGHT = 300;
 const MARGIN = { top: 24, right: 8, bottom: 28, left: 56 };
 const SLOTS = 8;
 let range = 12; // months shown; 0 = all
+// When a budget covers only some accounts: "budget" shows spending through
+// those, "all" shows everything.
+let accounts = "budget";
 const hidden = new Set();
 let data = null;
 
@@ -31,11 +34,16 @@ function niceScale(max) {
 }
 
 async function load() {
+  const [{ n: chosen }] = await nestegg.query(`SELECT COUNT(*) AS n FROM i_budget_accounts WHERE chosen = 1`);
+  const scoped = chosen > 0 && accounts === "budget";
   const rows = await nestegg.query(`
     SELECT substr(p.date, 1, 7) AS month, p.account_id AS category_id, p.account_name AS name,
            a.path, a.system_key = 'uncategorized' AS uncategorized, SUM(p.value_cents) AS cents
     FROM v_postings p JOIN v_accounts a ON a.id = p.account_id
     WHERE p.account_kind = 'expense'
+      ${scoped ? `AND p.transaction_id IN (
+        SELECT q.transaction_id FROM v_postings q
+        WHERE q.account_id IN (SELECT account_id FROM i_budget_accounts WHERE chosen = 1))` : ""}
     GROUP BY 1, 2 ORDER BY 1`);
   // Several budget plugins could provide amounts; take the largest per category.
   const budgets = await nestegg.query(`
@@ -73,7 +81,7 @@ async function load() {
     cell.set(k, (cell.get(k) ?? 0) + r.cents);
   }
   const budget = new Map(budgets.map((b) => [b.month, b.cents]));
-  data = { months, cats, cell, budget, hasBudget: months.some((m) => budget.has(m)) };
+  data = { months, cats, cell, budget, hasBudget: months.some((m) => budget.has(m)), chosen: chosen > 0 };
 }
 
 function legend() {
@@ -182,7 +190,15 @@ function draw() {
     { "aria-label": "Months shown", onchange: async (e) => ((range = Number(e.target.value)), await load(), draw()) },
     [6, 12, 0].map((n) => el("option", { value: n, selected: n === range }, n ? `Last ${n} months` : "All months")),
   );
-  const head = el("div", { class: "row" }, el("h2", { style: "margin:0" }, "Spending by category"), el("span", { class: "spacer" }), picker);
+  const which = data.chosen
+    ? el(
+        "select",
+        { "aria-label": "Accounts shown", onchange: async (e) => ((accounts = e.target.value), await load(), draw()) },
+        el("option", { value: "budget", selected: accounts === "budget" }, "Budget accounts"),
+        el("option", { value: "all", selected: accounts === "all" }, "All accounts"),
+      )
+    : null;
+  const head = el("div", { class: "row" }, el("h2", { style: "margin:0" }, "Spending by category"), el("span", { class: "spacer" }), which, picker);
   if (!data.months.length) {
     app.replaceChildren(head, el("div", { class: "empty" }, "No spending yet. Import a bank file or add transactions."));
     return;

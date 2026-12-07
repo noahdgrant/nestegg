@@ -486,12 +486,64 @@ function sortingCard(s, p) {
   );
 }
 
+/** Which accounts the budget covers, and a way to choose them. */
+function accountsCard(a) {
+  const nameOf = new Map(a.accounts.map((x) => [x.id, x]));
+  const labels = nestegg.accountLabels(a.accounts.map((x) => ({ id: x.id, path: x.path })));
+  if (!pickingAccounts) {
+    const chosen = a.ids.map((id) => nameOf.get(id)).filter(Boolean);
+    return el(
+      "div",
+      { class: "covers row" },
+      el("span", { class: "muted" }, "Counts money through"),
+      a.chosen
+        ? el("span", {}, chosen.map((x) => labels.get(x.id)).join(", "))
+        : el("span", {}, "every account"),
+      el("button", {
+        class: "btn ghost small",
+        onclick: () => ((pickingAccounts = new Set(a.chosen ? a.ids : [])), render()),
+      }, "Choose accounts"),
+    );
+  }
+  const picked = pickingAccounts;
+  const box = (x) => {
+    const input = el("input", { type: "checkbox", checked: picked.has(x.id) });
+    input.addEventListener("change", () => (input.checked ? picked.add(x.id) : picked.delete(x.id)));
+    return el("label", { class: "check" }, input, labels.get(x.id));
+  };
+  const save = async (ids) => {
+    try {
+      await nestegg.command("set_accounts", { account_ids: ids });
+      pickingAccounts = null;
+    } catch (e) {
+      nestegg.toast(e.message, "error");
+    }
+  };
+  return el(
+    "div",
+    { class: "card stack" },
+    el("strong", {}, "Accounts this budget covers"),
+    el("p", { class: "muted", style: "margin:0" },
+      "Only spending, income and saving that go through these accounts count in the budget and on the Spending page. Other accounts stay in the app, just outside the budget. A transfer from one of them into a covered account isn't income."),
+    el("div", { class: "checks" }, a.accounts.map(box)),
+    el("div", { class: "row" },
+      el("button", { class: "btn", onclick: () => (picked.size ? save([...picked]) : nestegg.toast("Pick at least one account", "error")) }, "Save"),
+      a.chosen ? el("button", { class: "btn ghost", onclick: () => save(null) }, "Cover every account") : null,
+      el("button", { class: "btn ghost", onclick: () => ((pickingAccounts = null), render()) }, "Cancel")),
+  );
+}
+
 async function render() {
   const app = document.getElementById("app");
   let s;
   let p;
+  let a;
   try {
-    [s, p] = await Promise.all([nestegg.command("summary", { month }), nestegg.command("plans", {})]);
+    [s, p, a] = await Promise.all([
+      nestegg.command("summary", { month }),
+      nestegg.command("plans", {}),
+      nestegg.command("accounts", {}),
+    ]);
   } catch (e) {
     app.replaceChildren(header(), el("div", { class: "empty" }, e.message));
     return;
@@ -505,7 +557,7 @@ async function render() {
   const noTargets = ![...s.categories, ...s.saving].some((c) => c.kind);
   const plans = editing || showPlans || (noTargets && !p.applied) ? plansCard(p) : null;
   if (s.categories.filter((c) => !c.uncategorized).length === 0) {
-    app.replaceChildren(header(), plans ?? "", el("div", { class: "empty" }, "No spending categories yet. Add one from the Accounts page, or start from a plan."));
+    app.replaceChildren(header(), accountsCard(a), plans ?? "", el("div", { class: "empty" }, "No spending categories yet. Add one from the Accounts page, or start from a plan."));
     return;
   }
   // Categories never spent from and without a target stay out of the way, and
@@ -516,6 +568,7 @@ async function render() {
   const shown = showUnused ? s.categories : s.categories.filter((c) => !isUnused(c));
   app.replaceChildren(
     header(),
+    accountsCard(a),
     plans ?? "",
     sortingCard(s, p) ?? "",
     incomeCard(s),
@@ -546,6 +599,8 @@ let showUnused = false;
 let showPlans = false;
 // A custom plan being made or changed: {plan_id, name, description, items}.
 let editing = null;
+// Choosing which accounts the budget covers: a Set of ids while open.
+let pickingAccounts = null;
 // Saving accounts picked from "Add" that don't have a target yet.
 const pending = new Set();
 

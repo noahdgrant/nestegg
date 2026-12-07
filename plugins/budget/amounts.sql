@@ -26,7 +26,7 @@ SELECT month, category_id, kind, value, max, income_base, base_cents, amount_cen
       SELECT strftime('%Y-%m', month || '-01', '+1 month') FROM months, bounds WHERE month < bounds.last
     ),
     income(month, cents) AS (
-      SELECT substr(date, 1, 7), -SUM(value_cents) FROM v_postings
+      SELECT substr(date, 1, 7), -SUM(value_cents) FROM budget_postings
       WHERE account_kind = 'income' GROUP BY 1
     ),
     settings AS (

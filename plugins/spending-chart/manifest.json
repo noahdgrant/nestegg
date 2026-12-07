@@ -1,8 +1,8 @@
 {
   "id": "spending-chart",
   "name": "Spending chart",
-  "version": "0.1.0",
-  "description": "Monthly spending by category as stacked bars, with each month's total budget when a budget plugin provides one.",
+  "version": "0.2.0",
+  "description": "Monthly spending by category as stacked bars, with each month's total budget when a budget plugin provides one. When the budget covers only some accounts, it shows spending through those, or all accounts.",
   "kinds": [
     "view"
   ],
@@ -16,6 +16,10 @@
       "category_id",
       "amount_cents",
       "max_cents"
+    ],
+    "budget_accounts": [
+      "account_id",
+      "chosen"
     ]
   }
 }
