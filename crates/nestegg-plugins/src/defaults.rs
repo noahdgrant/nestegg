@@ -155,6 +155,27 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "exchange-rates",
+        &[
+            (
+                "manifest.json",
+                include_str!("../plugins/exchange-rates/manifest.json"),
+            ),
+            (
+                "index.html",
+                include_str!("../plugins/exchange-rates/index.html"),
+            ),
+            (
+                "rates.css",
+                include_str!("../plugins/exchange-rates/rates.css"),
+            ),
+            (
+                "rates.js",
+                include_str!("../plugins/exchange-rates/rates.js"),
+            ),
+        ],
+    ),
+    (
         "transfer-matcher",
         &[
             (

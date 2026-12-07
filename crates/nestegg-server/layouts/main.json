@@ -58,6 +58,15 @@
           "plugin": "goals"
         }
       ]
+    },
+    {
+      "id": "rates",
+      "title": "Exchange rates",
+      "regions": [
+        {
+          "plugin": "exchange-rates"
+        }
+      ]
     }
   ]
 }
