@@ -1,0 +1,11 @@
+{
+  "id": "journal",
+  "name": "Journal",
+  "version": "0.1.0",
+  "description": "Every transaction with all its postings, as GnuCash's journal shows them, and an editor for a transaction's postings: split one across several categories, move money between currencies, or record anything the simple form can't.",
+  "kinds": ["view"],
+  "ui": "index.html",
+  "permissions": {
+    "actions": ["transaction.create", "transaction.update", "transaction.delete"]
+  }
+}

@@ -469,6 +469,7 @@ mod tests {
             [
                 "accounts",
                 "review",
+                "journal",
                 "budget",
                 "spending",
                 "investments",
@@ -476,7 +477,7 @@ mod tests {
                 "rates"
             ]
         );
-        assert_eq!(record(&d.0).pages.len(), 7);
+        assert_eq!(record(&d.0).pages.len(), 8);
         let again = on_start(&d.0).unwrap();
         assert!(
             again.changes().is_empty() && again.kept.is_empty(),
@@ -611,13 +612,21 @@ mod tests {
         assert_eq!(r.installed, ["budget", "spending-chart"]);
         assert_eq!(
             r.pages_added,
-            ["budget", "spending", "investments", "goals", "rates"]
+            [
+                "journal",
+                "budget",
+                "spending",
+                "investments",
+                "goals",
+                "rates"
+            ]
         );
         assert_eq!(
             page_ids(&d.0),
             [
                 "accounts",
                 "review",
+                "journal",
                 "budget",
                 "spending",
                 "investments",
