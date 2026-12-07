@@ -45,6 +45,8 @@ Working today (milestones 1 to 6):
   groups of them and accounts you save into: a percent of income or a fixed amount or a range, with
   one-month overrides; it can cover only some accounts, such as the joint ones, and count transfers
   to your other accounts as a category, such as Fun money), `spending-chart` (stacked monthly spending by category, or by top-level group such as a plan's parts, against the budget),
+  `investments` (an Investments page: what you put into each TFSA, RRSP or other investment account, what
+  it's worth, growth, value over time, an Update value box, and TFSA/RRSP/FHSA contribution room),
   `transfer-matcher` (merges a transfer between your own accounts that was imported from both
   accounts' CSVs, such as a card payment, into one transaction so it isn't counted twice),
   and three budget plans to start from on the Budget page: `conscious-spending-plan` (from Ramit

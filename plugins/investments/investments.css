@@ -1,0 +1,24 @@
+.summary { display: flex; flex-wrap: wrap; gap: 8px 32px; }
+.summary .label { font-size: 12px; color: var(--muted); }
+.summary .big { font-size: 22px; font-weight: 700; }
+.pos { color: var(--accent); }
+.neg-text { color: var(--negative); }
+.update { display: flex; gap: 6px; align-items: center; }
+.update input { width: 120px; }
+.settings { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.settings label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+.settings input { width: 140px; }
+#chart { width: 100%; }
+#chart svg { display: block; overflow: visible; }
+#chart text { font: 12px var(--font); fill: var(--muted); }
+#chart .grid { stroke: var(--border); }
+#chart .total { stroke: var(--text); stroke-width: 2.5; fill: none; }
+#chart .net { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 5 3; fill: none; }
+#chart .acct { stroke-width: 1.5; fill: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.key { width: 16px; height: 0; display: inline-block; vertical-align: middle; margin-right: 6px; }
+.room-bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; min-width: 120px; }
+.room-bar > span { display: block; height: 100%; background: var(--accent); }
+.room-bar.over > span { background: var(--negative); }
+.table-wrap { overflow-x: auto; }
+@media (max-width: 700px) { .update input { width: 90px; } }
