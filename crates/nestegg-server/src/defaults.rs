@@ -208,7 +208,18 @@ pub fn update(config_dir: &Path, mode: Mode, force: &[String]) -> Result<Report>
         if mode == Mode::Install {
             continue;
         }
-        if recorded.as_ref() == Some(&disk) {
+        if recorded.as_ref() == Some(&disk)
+            && let Some((installed, ours)) = newer_installed(&dir, files)
+        {
+            // An older Nestegg (another install, a stale build) must not
+            // replace a newer default plugin with its own copy.
+            report.kept.push(Kept {
+                plugin_id: id.clone(),
+                reason: format!(
+                    "version {installed} is newer than this Nestegg's {ours}; update Nestegg"
+                ),
+            });
+        } else if recorded.as_ref() == Some(&disk) {
             // Nobody changed what we wrote: replace it with this version.
             for name in disk.keys().filter(|n| !new.contains_key(*n)) {
                 std::fs::remove_file(dir.join(name))?;
@@ -358,6 +369,19 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// FNV-1a: only for telling files apart, not for security.
+/// The installed plugin's version and this build's, when the installed one
+/// is newer. Versions are compared as dot-separated numbers.
+fn newer_installed(dir: &Path, files: &[(&str, &str)]) -> Option<(String, String)> {
+    let version = |text: &str| -> Option<String> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        v["version"].as_str().map(str::to_string)
+    };
+    let installed = version(&std::fs::read_to_string(dir.join("manifest.json")).ok()?)?;
+    let ours = version(files.iter().find(|(n, _)| *n == "manifest.json")?.1)?;
+    let parts = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
+    (parts(&installed) > parts(&ours)).then_some((installed, ours))
+}
+
 fn hash(bytes: &[u8]) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in bytes {
@@ -497,6 +521,39 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("not a default plugin"), "{err}");
+    }
+
+    #[test]
+    fn an_older_nestegg_keeps_a_newer_default_plugin() {
+        let d = Dir::new("downgrade");
+        on_start(&d.0).unwrap();
+        // A newer Nestegg installed budget 99.0.0 and recorded it.
+        let m = d.0.join("plugins/budget/manifest.json");
+        let mut manifest: Value =
+            serde_json::from_str(&std::fs::read_to_string(&m).unwrap()).unwrap();
+        manifest["version"] = "99.0.0".into();
+        let text = serde_json::to_string_pretty(&manifest).unwrap();
+        std::fs::write(&m, &text).unwrap();
+        let mut r = record(&d.0);
+        r.plugins
+            .get_mut("budget")
+            .unwrap()
+            .insert("manifest.json".into(), hash(text.as_bytes()));
+        save(&d.0, &r);
+
+        let r = on_start(&d.0).unwrap();
+        assert!(r.updated.is_empty(), "{r:?}");
+        assert_eq!(r.kept.len(), 1);
+        assert_eq!(r.kept[0].plugin_id, "budget");
+        assert!(
+            r.kept[0].reason.starts_with("version 99.0.0 is newer"),
+            "{}",
+            r.kept[0].reason
+        );
+        assert_eq!(std::fs::read_to_string(&m).unwrap(), text);
+        // --force still replaces it.
+        let r = update(&d.0, Mode::Update, &["budget".into()]).unwrap();
+        assert_eq!(r.updated, ["budget"]);
     }
 
     #[test]
