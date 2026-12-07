@@ -1,14 +1,14 @@
 {
   "id": "pay-yourself-first",
   "name": "Pay Yourself First",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A budget plan: Save 10% of every paycheque before you spend anything, and invest it for the long term. Spend the rest freely. From David Chilton's book The Wealthy Barber. Pick it on the Budget page under \"Start from a plan\".",
   "kinds": [],
   "permissions": {
     "actions": []
   },
   "views": {
-    "plan": "SELECT 'pay-yourself-first' AS plan_id, 'Pay Yourself First' AS plan_name, 'Save 10% of every paycheque before you spend anything, and invest it for the long term. Spend the rest freely.' AS description, 'From David Chilton''s book The Wealthy Barber.' AS credit, 1 AS position, 'Long-term savings' AS item, 'saving' AS side, 10 AS min_percent, NULL AS max_percent, 'Set this aside first, ideally automatically on payday, and invest it.' AS about"
+    "plan": "SELECT 'pay-yourself-first' AS plan_id, 'Pay Yourself First' AS plan_name, 'Save 10% of every paycheque before you spend anything, and invest it for the long term. Spend the rest freely.' AS description, 'From David Chilton''s book The Wealthy Barber.' AS credit, 1 AS position, 'Long-term savings' AS item, 'saving' AS side, 10 AS min_percent, NULL AS max_percent, NULL AS min_cents, NULL AS max_cents, 'Set this aside first, ideally automatically on payday, and invest it.' AS about"
   },
   "provides": {
     "budget_plans": "plan"

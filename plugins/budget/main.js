@@ -244,43 +244,104 @@ function previousMonth(month) {
 }
 
 // ---- plans --------------------------------------------------------------
-// A plan is a plugin that provides budget_plans: groups with percent targets,
-// such as a Conscious Spending Plan or pay yourself first.
+// A plan is a set of groups with targets, such as a Conscious Spending Plan or
+// pay yourself first. Plans come from plugins that provide budget_plans, and
+// from plans people make on the Budget page (stored here, in custom_plans).
+// An item's target is a percent of income (min_percent, max_percent) or a
+// fixed amount per month (min_cents, max_cents); max is NULL unless a range.
 
-function planRows() {
-  return nestegg.query(`SELECT * FROM i_budget_plans ORDER BY plan_name, plan_id, position`);
-}
+const SIDES = ["spending", "saving"];
 
-plugin.commands.plans = () => {
+/** Every plan: {plan_id, name, description, credit, custom, items: [{item, side, kind, value, max, about}]}. */
+function allPlans() {
   const plans = new Map();
-  for (const r of planRows()) {
+  for (const r of nestegg.query(`SELECT * FROM i_budget_plans ORDER BY plan_name, plan_id, position`)) {
     if (!plans.has(r.plan_id)) {
-      plans.set(r.plan_id, { plan_id: r.plan_id, name: r.plan_name, description: r.description, credit: r.credit, items: [] });
+      plans.set(r.plan_id, { plan_id: r.plan_id, name: r.plan_name, description: r.description, credit: r.credit, custom: false, items: [] });
     }
+    const fixed = r.min_cents !== null && r.min_cents !== undefined;
     plans.get(r.plan_id).items.push({
       item: r.item,
       side: r.side,
-      min_percent: r.min_percent,
-      max_percent: r.max_percent ?? null,
-      about: r.about,
+      kind: fixed ? "fixed" : "percent",
+      value: fixed ? r.min_cents : r.min_percent,
+      max: (fixed ? r.max_cents : r.max_percent) ?? null,
+      about: r.about ?? "",
     });
   }
-  return { plans: [...plans.values()], applied: nestegg.db.get("settings", "plan") ?? null };
+  const custom = nestegg.db.list("custom_plans").map((d) => ({ plan_id: d.key, ...d.value, credit: null, custom: true }));
+  custom.sort((a, b) => a.name.localeCompare(b.name));
+  return [...plans.values(), ...custom];
+}
+
+plugin.commands.plans = () => ({ plans: allPlans(), applied: nestegg.db.get("settings", "plan") ?? null });
+
+/** A plan's items, checked: names, sides, and targets that add up. */
+function checkItems(items) {
+  if (!Array.isArray(items) || items.length === 0) throw new Error("a plan needs at least one part");
+  if (items.length > 20) throw new Error("a plan can have at most 20 parts");
+  const names = new Set();
+  const out = items.map((it, i) => {
+    const item = String(it?.item ?? "").trim();
+    if (!item) throw new Error(`part ${i + 1} needs a name`);
+    if (item.includes(":")) throw new Error(`${item}: a name can't contain ":"`);
+    if (names.has(item.toLowerCase())) throw new Error(`two parts are called ${item}`);
+    names.add(item.toLowerCase());
+    if (!SIDES.includes(it.side)) throw new Error(`${item}: side must be "spending" or "saving", got ${JSON.stringify(it.side)}`);
+    const kind = it.kind ?? "percent";
+    if (kind !== "percent" && kind !== "fixed") throw new Error(`${item}: kind must be "percent" or "fixed"`);
+    let t;
+    try {
+      t = target(kind, it.value, it.max);
+    } catch (e) {
+      throw new Error(`${item}: ${e.message}`);
+    }
+    return { item, side: it.side, kind, value: t.value, max: t.max ?? null, about: String(it.about ?? "").trim() };
+  });
+  const least = out.filter((i) => i.kind === "percent").reduce((s, i) => s + i.value, 0);
+  if (least > 100) throw new Error(`the percents add up to at least ${least}% of income; keep them at 100% or less`);
+  return out;
+}
+
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "plan";
+
+plugin.commands.save_plan = ({ plan_id, name, description, items }) => {
+  const n = String(name ?? "").trim();
+  if (!n) throw new Error("a plan needs a name");
+  const checked = checkItems(items);
+  const installed = new Set(allPlans().filter((p) => !p.custom).map((p) => p.plan_id));
+  let id = plan_id;
+  if (id === undefined || id === null) {
+    const base = `custom-${slug(n)}`;
+    id = base;
+    for (let i = 2; installed.has(id) || nestegg.db.get("custom_plans", id); i++) id = `${base}-${i}`;
+  } else if (installed.has(id)) {
+    throw new Error(`${id} comes from a plugin; save your changes as a new plan instead`);
+  } else if (!nestegg.db.get("custom_plans", String(id))) {
+    throw new Error(`no custom plan ${id}`);
+  }
+  const plan = { name: n, description: String(description ?? "").trim(), items: checked };
+  nestegg.db.put("custom_plans", String(id), plan);
+  return { plan_id: id, ...plan };
+};
+
+plugin.commands.delete_plan = ({ plan_id }) => {
+  if (!nestegg.db.get("custom_plans", String(plan_id))) throw new Error(`no custom plan ${plan_id}`);
+  nestegg.db.delete("custom_plans", String(plan_id));
+  return { deleted: plan_id };
 };
 
 plugin.commands.apply_plan = ({ plan_id }) => {
-  const items = planRows().filter((r) => r.plan_id === plan_id);
-  if (items.length === 0) {
-    const ids = [...new Set(planRows().map((r) => r.plan_id))];
-    throw new Error(`no plan ${JSON.stringify(plan_id)}; installed plans: ${ids.join(", ") || "none"}`);
-  }
+  const plans = allPlans();
+  const plan = plans.find((p) => p.plan_id === plan_id);
+  if (!plan) throw new Error(`no plan ${JSON.stringify(plan_id)}; plans: ${plans.map((p) => p.plan_id).join(", ") || "none"}`);
+  const items = checkItems(plan.items);
   const groups = {};
   const created = [];
   for (const it of items) {
-    if (it.side !== "spending" && it.side !== "saving") throw new Error(`plan item ${it.item}: side must be "spending" or "saving"`);
     const kind = it.side === "spending" ? "expense" : "asset";
-    const name = String(it.item).replace(/'/g, "''");
-    let [row] = nestegg.query(
+    const name = it.item.replace(/'/g, "''");
+    const [row] = nestegg.query(
       `SELECT id FROM v_accounts WHERE parent_id IS NULL AND kind = '${kind}' AND archived = 0 AND name = '${name}'`,
     );
     let id = row?.id;
@@ -288,14 +349,13 @@ plugin.commands.apply_plan = ({ plan_id }) => {
       id = nestegg.action("account.create", { name: it.item, kind }).id;
       created.push(it.item);
     }
-    const t = target("percent", it.min_percent, it.max_percent);
     checkNoOverlap({ id, name: it.item }, null);
-    nestegg.db.put("targets", String(id), t);
+    nestegg.db.put("targets", String(id), target(it.kind, it.value, it.max));
     groups[it.item] = id;
   }
-  const plan = { plan_id, name: items[0].plan_name, groups, sorting: "open" };
-  nestegg.db.put("settings", "plan", plan);
-  return { ...plan, created };
+  const applied = { plan_id, name: plan.name, groups, sorting: "open" };
+  nestegg.db.put("settings", "plan", applied);
+  return { ...applied, created };
 };
 
 plugin.commands.assign = ({ category_id, group_id }) => {

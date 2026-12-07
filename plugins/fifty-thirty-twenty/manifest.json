@@ -1,14 +1,14 @@
 {
   "id": "fifty-thirty-twenty",
   "name": "50/30/20",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A budget plan: Half of after-tax income for needs, 30% for wants, and 20% for savings and paying down debt. From Elizabeth Warren and Amelia Warren Tyagi's book All Your Worth. Pick it on the Budget page under \"Start from a plan\".",
   "kinds": [],
   "permissions": {
     "actions": []
   },
   "views": {
-    "plan": "SELECT 'fifty-thirty-twenty' AS plan_id, '50/30/20' AS plan_name, 'Half of after-tax income for needs, 30% for wants, and 20% for savings and paying down debt.' AS description, 'From Elizabeth Warren and Amelia Warren Tyagi''s book All Your Worth.' AS credit, 1 AS position, 'Needs' AS item, 'spending' AS side, 50 AS min_percent, NULL AS max_percent, 'Housing, utilities, groceries, insurance, transportation, minimum debt payments.' AS about UNION ALL SELECT 'fifty-thirty-twenty' AS plan_id, '50/30/20' AS plan_name, 'Half of after-tax income for needs, 30% for wants, and 20% for savings and paying down debt.' AS description, 'From Elizabeth Warren and Amelia Warren Tyagi''s book All Your Worth.' AS credit, 2 AS position, 'Wants' AS item, 'spending' AS side, 30 AS min_percent, NULL AS max_percent, 'Eating out, entertainment, travel, shopping.' AS about UNION ALL SELECT 'fifty-thirty-twenty' AS plan_id, '50/30/20' AS plan_name, 'Half of after-tax income for needs, 30% for wants, and 20% for savings and paying down debt.' AS description, 'From Elizabeth Warren and Amelia Warren Tyagi''s book All Your Worth.' AS credit, 3 AS position, 'Savings' AS item, 'saving' AS side, 20 AS min_percent, NULL AS max_percent, 'Savings, investing, and debt payments beyond the minimum.' AS about"
+    "plan": "SELECT 'fifty-thirty-twenty' AS plan_id, '50/30/20' AS plan_name, 'Half of after-tax income for needs, 30% for wants, and 20% for savings and paying down debt.' AS description, 'From Elizabeth Warren and Amelia Warren Tyagi''s book All Your Worth.' AS credit, 1 AS position, 'Needs' AS item, 'spending' AS side, 50 AS min_percent, NULL AS max_percent, NULL AS min_cents, NULL AS max_cents, 'Housing, utilities, groceries, insurance, transportation, minimum debt payments.' AS about UNION ALL SELECT 'fifty-thirty-twenty' AS plan_id, '50/30/20' AS plan_name, 'Half of after-tax income for needs, 30% for wants, and 20% for savings and paying down debt.' AS description, 'From Elizabeth Warren and Amelia Warren Tyagi''s book All Your Worth.' AS credit, 2 AS position, 'Wants' AS item, 'spending' AS side, 30 AS min_percent, NULL AS max_percent, NULL AS min_cents, NULL AS max_cents, 'Eating out, entertainment, travel, shopping.' AS about UNION ALL SELECT 'fifty-thirty-twenty' AS plan_id, '50/30/20' AS plan_name, 'Half of after-tax income for needs, 30% for wants, and 20% for savings and paying down debt.' AS description, 'From Elizabeth Warren and Amelia Warren Tyagi''s book All Your Worth.' AS credit, 3 AS position, 'Savings' AS item, 'saving' AS side, 20 AS min_percent, NULL AS max_percent, NULL AS min_cents, NULL AS max_cents, 'Savings, investing, and debt payments beyond the minimum.' AS about"
   },
   "provides": {
     "budget_plans": "plan"

@@ -48,7 +48,8 @@ Working today (milestones 1 to 6):
   accounts' CSVs, such as a card payment, into one transaction so it isn't counted twice),
   and three budget plans to start from on the Budget page: `conscious-spending-plan` (from Ramit
   Sethi's *I Will Teach You to Be Rich*), `pay-yourself-first` (from David Chilton's *The Wealthy
-  Barber*) and `fifty-thirty-twenty` (from Elizabeth Warren and Amelia Warren Tyagi's *All Your Worth*).
+  Barber*) and `fifty-thirty-twenty` (from Elizabeth Warren and Amelia Warren Tyagi's *All Your Worth*). Make your own plan there too, or press Customize on one of these to
+  change it; a part can be a share of income or a set amount per month.
 - Web UI (`nestegg serve`): pages built from `layouts/main.json`, each region a plugin's page in a
   sandboxed iframe. Editing a plugin or the layout reloads the browser; a broken layout keeps the last
   good one and shows the error. Changes made from the CLI show up in the open app within a second.

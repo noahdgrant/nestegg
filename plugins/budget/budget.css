@@ -21,6 +21,25 @@ tr.group > td.group-name { font-weight: 600; }
 .plan { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; }
 .plan ul { margin: 4px 0; padding-left: 18px; }
 .plan li { margin: 2px 0; }
-.plan > button { align-self: flex-start; margin-top: auto; }
+.plan-actions { margin-top: auto; padding-top: 8px; gap: 8px; }
+.plan .credit { margin: 2px 0 4px; font-size: 13px; font-style: italic; color: var(--muted); }
+.custom-new { border-style: dashed; }
+.edit-row { display: grid; grid-template-columns: minmax(140px, 1.2fr) auto auto minmax(140px, 1.5fr) auto; gap: 8px; align-items: center; }
+.edit-row .target input { width: 90px; }
+input.invalid { border-color: var(--negative); }
+.edit-row .target { display: flex; gap: 6px; }
+.edit-row input, .edit-row select { min-width: 0; }
+.plan-meta { display: grid; grid-template-columns: minmax(160px, 1fr) 2fr; gap: 8px; }
+.plan-meta input { width: 100%; box-sizing: border-box; }
+@media (max-width: 700px) {
+  .plan-meta { grid-template-columns: 1fr; }
+  .edit-row { grid-template-columns: 1fr auto auto; grid-template-areas: "name name x" "side target target" "about about about"; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  .edit-row > :nth-child(1) { grid-area: name; }
+  .edit-row > :nth-child(2) { grid-area: side; }
+  .edit-row > :nth-child(3) { grid-area: target; }
+  .edit-row > :nth-child(4) { grid-area: about; }
+  .edit-row > :nth-child(5) { grid-area: x; }
+  .edit-row .target input { width: 70px; }
+}
 .small { font-size: 12px; }
 .sort-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; max-width: 480px; }
