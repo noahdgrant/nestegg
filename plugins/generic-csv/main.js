@@ -55,7 +55,7 @@ function parseCsv(text) {
   return rows.filter((r) => r.some((f) => f.trim() !== ""));
 }
 
-function toCents(raw, decimal, where) {
+function toCents(raw, decimal, where, places) {
   let s = String(raw ?? "").trim();
   if (s === "") return null;
   let neg = false;
@@ -77,7 +77,8 @@ function toCents(raw, decimal, where) {
     throw new Error(`${where}: can't read amount "${raw}"`);
   }
   const [whole, frac = ""] = s.split(".");
-  const cents = Number(whole || "0") * 100 + Number((frac + "00").slice(0, 2));
+  // In the account currency's smallest unit: cents, or yen for JPY.
+  const cents = Number(whole || "0") * 10 ** places + Number((frac + "0".repeat(places)).slice(0, places) || "0");
   return neg ? -cents : cents;
 }
 
@@ -153,15 +154,20 @@ plugin.parse = (text, options) => {
   const memoCol = col(mapping.memo);
   const idCol = col(mapping.bank_id);
 
+  const id = Number(options.account_id);
+  const places = Number.isInteger(id)
+    ? (nestegg.query(`SELECT decimals FROM v_accounts WHERE id = ${id}`)[0]?.decimals ?? 2)
+    : 2;
+
   const out = [];
   const body = lines.slice(skip + (hasHeader ? 1 : 0));
   body.forEach((r, n) => {
     const where = `line ${skip + (hasHeader ? 2 : 1) + n}`;
     let cents;
-    if (amountCol >= 0) cents = toCents(r[amountCol], mapping.decimal, where);
+    if (amountCol >= 0) cents = toCents(r[amountCol], mapping.decimal, where, places);
     else {
-      const out_ = toCents(r[debitCol], mapping.decimal, where) ?? 0;
-      const in_ = toCents(r[creditCol], mapping.decimal, where) ?? 0;
+      const out_ = toCents(r[debitCol], mapping.decimal, where, places) ?? 0;
+      const in_ = toCents(r[creditCol], mapping.decimal, where, places) ?? 0;
       cents = in_ - Math.abs(out_);
     }
     if (cents === null) return; // blank amount: not a transaction

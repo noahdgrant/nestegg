@@ -125,9 +125,9 @@ fn opening_an_old_book_backs_it_up_before_upgrading() {
     let latest = book.query("PRAGMA user_version").unwrap().rows[0]["user_version"].clone();
     drop(book);
 
-    // Make it a v5 book, from before plugins were renamed (schema v6).
-    assert_eq!(latest, 6);
-    downgrade_to_v5(&path);
+    // Make it a v6 book, from before currencies had their own decimals.
+    assert_eq!(latest, 7);
+    downgrade_to_v6(&path);
     let (_book, taken) = backup::open_upgrading(&path, &backups).unwrap();
     let taken = taken.expect("backed up before the upgrade");
     assert!(
@@ -137,12 +137,12 @@ fn opening_an_old_book_backs_it_up_before_upgrading() {
     );
 }
 
-fn downgrade_to_v5(path: &Path) {
+fn downgrade_to_v6(path: &Path) {
     let conn = rusqlite::Connection::open(path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE plugin_data RENAME COLUMN plugin_id TO mod_id;
-         ALTER TABLE plugin_data RENAME TO mod_data;
-         PRAGMA user_version = 5;",
+        "DROP VIEW v_currencies;
+         DROP TABLE currencies;
+         PRAGMA user_version = 6;",
     )
     .unwrap();
 }

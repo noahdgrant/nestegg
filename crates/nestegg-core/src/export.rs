@@ -17,6 +17,8 @@ struct Row {
     kind: String,
     amount_cents: i64,
     currency: String,
+    /// Digits after the point in the account's currency.
+    decimals: u32,
     value_cents: i64,
     memo: String,
     cleared: bool,
@@ -26,7 +28,7 @@ fn rows(conn: &Connection) -> Result<Vec<Row>> {
     let mut stmt = conn.prepare(
         "SELECT p.transaction_id, p.date, COALESCE(p.payee, ''), COALESCE(p.transaction_memo, ''),
                 a.path, a.kind, p.amount_cents, p.currency, p.value_cents,
-                COALESCE(p.memo, ''), p.cleared
+                COALESCE(p.memo, ''), p.cleared, a.decimals
          FROM v_postings p JOIN v_accounts a ON a.id = p.account_id
          ORDER BY p.date, p.transaction_id, p.posting_id",
     )?;
@@ -44,21 +46,37 @@ fn rows(conn: &Connection) -> Result<Vec<Row>> {
                 value_cents: r.get(8)?,
                 memo: r.get(9)?,
                 cleared: r.get(10)?,
+                decimals: r.get(11)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
 
-fn book_currency(conn: &Connection) -> Result<String> {
-    Ok(conn.query_row("SELECT currency FROM v_book", [], |r| r.get(0))?)
+/// The book's currency and how many digits follow its point.
+fn book_currency(conn: &Connection) -> Result<(String, u32)> {
+    Ok(
+        conn.query_row("SELECT currency, decimals FROM v_book", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?,
+    )
 }
 
-/// Cents as a decimal: -8743 is "-87.43".
-fn decimal(cents: i64) -> String {
+/// An amount in a currency's smallest unit as a decimal: -8743 with 2
+/// places is "-87.43"; 1500 yen (0 places) is "1500".
+fn decimal(cents: i64, places: u32) -> String {
     let sign = if cents < 0 { "-" } else { "" };
     let c = cents.unsigned_abs();
-    format!("{sign}{}.{:02}", c / 100, c % 100)
+    if places == 0 {
+        return format!("{sign}{c}");
+    }
+    let unit = 10u64.pow(places);
+    format!(
+        "{sign}{}.{:0width$}",
+        c / unit,
+        c % unit,
+        width = places as usize
+    )
 }
 
 fn io(e: std::io::Error) -> Error {
@@ -71,7 +89,7 @@ fn io(e: std::io::Error) -> Error {
 /// `currency`; `value` is the same posting in the book's currency.
 pub fn csv(book: &Book, out: &mut impl Write) -> Result<()> {
     let conn = book.conn();
-    let book_currency = book_currency(conn)?;
+    let (book_currency, book_places) = book_currency(conn)?;
     writeln!(
         out,
         "date,transaction_id,payee,transaction_memo,account,account_kind,amount,currency,value,book_currency,memo,cleared"
@@ -85,9 +103,9 @@ pub fn csv(book: &Book, out: &mut impl Write) -> Result<()> {
             r.transaction_memo,
             r.account,
             r.kind,
-            decimal(r.amount_cents),
+            decimal(r.amount_cents, r.decimals),
             r.currency,
-            decimal(r.value_cents),
+            decimal(r.value_cents, book_places),
             book_currency.clone(),
             r.memo,
             (r.cleared as u8).to_string(),
@@ -123,7 +141,7 @@ fn csv_field(s: &str) -> String {
 /// does in Nestegg.
 pub fn ledger(book: &Book, out: &mut impl Write) -> Result<()> {
     let conn = book.conn();
-    let book_currency = book_currency(conn)?;
+    let (book_currency, book_places) = book_currency(conn)?;
     writeln!(
         out,
         "; Exported from Nestegg. Amounts in {book_currency} unless marked.\n"
@@ -131,14 +149,23 @@ pub fn ledger(book: &Book, out: &mut impl Write) -> Result<()> {
     .map_err(io)?;
 
     let mut stmt = conn.prepare(
-        "SELECT currency FROM v_book UNION SELECT currency FROM accounts
-         UNION SELECT currency FROM prices ORDER BY 1",
+        "SELECT c.currency, COALESCE(d.decimals, 2) FROM (
+             SELECT currency FROM v_book UNION SELECT currency FROM accounts
+             UNION SELECT currency FROM prices) c
+         LEFT JOIN v_currencies d ON d.code = c.currency ORDER BY 1",
     )?;
     let currencies = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for c in &currencies {
-        writeln!(out, "commodity 1000.00 {}", commodity(c)).map_err(io)?;
+    // The format hledger shows each commodity in: its number of decimals.
+    for (c, places) in &currencies {
+        writeln!(
+            out,
+            "commodity {} {}",
+            decimal(1000 * 10i64.pow(*places), *places),
+            commodity(c)
+        )
+        .map_err(io)?;
     }
     writeln!(out).map_err(io)?;
 
@@ -210,13 +237,13 @@ pub fn ledger(book: &Book, out: &mut impl Write) -> Result<()> {
             let mut line = format!(
                 "    {mark}{}  {} {}",
                 account_name(&r.account),
-                decimal(r.amount_cents),
+                decimal(r.amount_cents, r.decimals),
                 commodity(&r.currency)
             );
             if r.currency != book_currency && r.amount_cents != 0 {
                 line += &format!(
                     " @@ {} {}",
-                    decimal(r.value_cents.abs()),
+                    decimal(r.value_cents.abs(), book_places),
                     commodity(&book_currency)
                 );
             }
@@ -279,9 +306,12 @@ mod tests {
 
     #[test]
     fn decimals_and_names() {
-        assert_eq!(decimal(-8743), "-87.43");
-        assert_eq!(decimal(5), "0.05");
-        assert_eq!(decimal(-5), "-0.05");
+        assert_eq!(decimal(-8743, 2), "-87.43");
+        assert_eq!(decimal(5, 2), "0.05");
+        assert_eq!(decimal(-5, 2), "-0.05");
+        assert_eq!(decimal(-1500, 0), "-1500");
+        assert_eq!(decimal(2500, 3), "2.500");
+        assert_eq!(decimal(7, 3), "0.007");
         assert_eq!(
             account_name("Expenses:Food  and\tdrink"),
             "Expenses:Food and drink"

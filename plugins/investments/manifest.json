@@ -1,7 +1,7 @@
 {
   "id": "investments",
   "name": "Investments",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Investment accounts (TFSA, RRSP, FHSA, non-registered): what you put in and took out, what they're worth, growth, value over time, and contribution room. Update an account's value from your broker; the change is recorded against an equity account so budgets don't count it as saving.",
   "kinds": [
     "view",

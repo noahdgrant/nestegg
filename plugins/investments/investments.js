@@ -11,7 +11,7 @@ const signed = (cents) => el("span", { class: cents < 0 ? "neg-text" : "pos" }, 
 const pct = (p) => (p == null ? "" : ` (${p > 0 ? "+" : ""}${p.toFixed(1)}%)`);
 const monthLabel = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString(undefined, { month: "short", year: "2-digit" });
 const shortMoney = (cents) => {
-  const d = cents / 100;
+  const d = nestegg.units(cents);
   return Math.abs(d) >= 1000 ? `$${(d / 1000).toFixed(d % 1000 === 0 ? 0 : 1)}k` : `$${Math.round(d)}`;
 };
 
@@ -57,7 +57,7 @@ function settingsRow(a, o, owners) {
     "aria-label": `Contributed to ${a.name} before your records`,
     placeholder: "0.00",
     inputmode: "decimal",
-    value: a.before_cents ? (a.before_cents / 100).toFixed(2) : "",
+    value: a.before_cents ? nestegg.amountText(a.before_cents) : "",
   });
   const save = async () => {
     const cents = before.value.trim() === "" ? 0 : nestegg.parseMoney(before.value);

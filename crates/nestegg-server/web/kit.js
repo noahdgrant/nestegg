@@ -18,7 +18,13 @@
 // Helpers: nestegg.el(tag, props, ...children), nestegg.svg(...) for SVG,
 //          nestegg.money(cents, currency?) (a span), nestegg.moneyText(cents, currency?),
 //          nestegg.currency() (the book's currency code),
-//          nestegg.parseMoney(text), nestegg.sqlNumber(value),
+//          nestegg.decimals(currency?) (2 for CAD, 0 for JPY, 3 for KWD),
+//          nestegg.amountText(cents, currency?) ("1234.50", for inputs),
+//          nestegg.units(cents, currency?) (whole units, for charts),
+//          nestegg.parseMoney(text, currency?), nestegg.sqlNumber(value),
+// Amounts (`*_cents`) are whole numbers of a currency's smallest unit: cents
+// for most, yen for JPY. These helpers take the currency (the book's if left
+// out), so never divide by 100 yourself.
 //          nestegg.accountLabels(accounts) (short unique names from paths)
 // Uncaught errors are shown to the user and listed by `nestegg check`.
 "use strict";
@@ -157,13 +163,20 @@
   window.addEventListener("resize", () => setTimeout(reportSize, 200));
 
   let bookCurrency = "USD";
+  /** Currencies whose smallest unit isn't a hundredth: code -> decimals. */
+  const decimalsOf = new Map();
   const ready = call("hello")
     .then((r) => {
       state = r?.state || {};
-      return call("query", { sql: "SELECT currency FROM v_book" });
+      return call("query", {
+        sql: "SELECT currency, decimals, 1 AS book FROM v_book UNION ALL SELECT code, decimals, 0 FROM v_currencies",
+      });
     })
     .then((rows) => {
-      if (rows?.[0]?.currency) bookCurrency = rows[0].currency;
+      for (const r of rows || []) {
+        if (r.book) bookCurrency = r.currency;
+        else decimalsOf.set(r.currency, r.decimals);
+      }
     });
 
   /** Build an element. props: class, text, on<event>, or any attribute. */
@@ -202,7 +215,28 @@
     return node;
   }
 
-  const number = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  /** Digits after the point: 2 for most currencies, 0 for JPY, 3 for KWD. */
+  function decimals(currency = bookCurrency) {
+    return decimalsOf.get(currency || bookCurrency) ?? 2;
+  }
+
+  const formats = new Map();
+  function number(d) {
+    if (!formats.has(d)) {
+      formats.set(d, new Intl.NumberFormat(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
+    }
+    return formats.get(d);
+  }
+
+  /** An amount in whole units: 1234.5 for 123450 cents, 1500 for 1500 yen. */
+  function units(cents, currency) {
+    return (Number(cents) || 0) / 10 ** decimals(currency);
+  }
+
+  /** An amount as plain text for an input: "-1234.50", "1500" for yen. */
+  function amountText(cents, currency) {
+    return units(cents, currency).toFixed(decimals(currency));
+  }
 
   const symbols = new Map();
   /** The book's currency as its symbol ("$", "€"); others by code ("USD "). */
@@ -221,10 +255,11 @@
   }
 
   /** "$1,234.56" / "−$12.00" as text; another currency than the book's by
-   * code: "USD 1,234.56". */
+   * code: "USD 1,234.56", "JPY 1,500". */
   function moneyText(cents, currency = bookCurrency) {
     const n = Number(cents) || 0;
-    return (n < 0 ? "−" : "") + prefix(currency || bookCurrency) + number.format(Math.abs(n) / 100);
+    const c = currency || bookCurrency;
+    return (n < 0 ? "−" : "") + prefix(c) + number(decimals(c)).format(Math.abs(units(n, c)));
   }
 
   /** moneyText in a span with class "amount" (+ "neg" when negative). */
@@ -233,8 +268,10 @@
     return el("span", { class: n < 0 ? "amount neg" : "amount" }, moneyText(n, currency));
   }
 
-  /** Parse "12.34" / "-12" / "(5.00)" into integer cents, or null. */
-  function parseMoney(text) {
+  /** Parse "12.34" / "-12" / "(5.00)" into integer cents (or the currency's
+   * smallest unit: "1500" yen is 1500), or null. */
+  function parseMoney(text, currency) {
+    const d = decimals(currency);
     let s = String(text ?? "").trim().replace(/[$,\s]/g, "");
     if (!s) return null;
     let neg = false;
@@ -246,9 +283,9 @@
       neg = !neg;
       s = s.slice(1);
     }
-    if (!/^\d*(\.\d{0,2})?$/.test(s) || s === "" || s === ".") return null;
+    if (!new RegExp(`^\\d*(\\.\\d{0,${d}})?$`).test(s) || s === "" || s === ".") return null;
     const [w, f = ""] = s.split(".");
-    const cents = Number(w || "0") * 100 + Number((f + "00").slice(0, 2));
+    const cents = Number(w || "0") * 10 ** d + Number((f + "0".repeat(d)).slice(0, d) || "0");
     return neg ? -cents : cents;
   }
 
@@ -298,6 +335,9 @@
     money,
     moneyText,
     parseMoney,
+    amountText,
+    units,
+    decimals,
     sqlNumber,
     accountLabels,
     /** The book's currency code, e.g. "CAD" (after `ready`). */

@@ -96,7 +96,10 @@ plugin.commands.save_goal = ({ goal_id, name, target_cents, due, account_id = nu
 plugin.commands.add_to_goal = ({ goal_id, amount_cents }) => {
   const g = goal(goal_id);
   const saved = g.saved_cents + int(amount_cents, "amount_cents");
-  if (saved < 0) throw new Error(`only ${(g.saved_cents / 100).toFixed(2)} is set aside for ${g.name}`);
+  if (saved < 0) {
+    const [{ decimals }] = nestegg.query("SELECT decimals FROM v_book");
+    throw new Error(`only ${(g.saved_cents / 10 ** decimals).toFixed(decimals)} is set aside for ${g.name}`);
+  }
   const value = { ...g, saved_cents: saved };
   nestegg.db.put("goals", String(goal_id), value);
   return { goal_id: String(goal_id), ...value };

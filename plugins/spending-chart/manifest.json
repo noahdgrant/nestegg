@@ -1,7 +1,7 @@
 {
   "id": "spending-chart",
   "name": "Spending chart",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Monthly spending by category, or by top-level group such as a budget plan's parts, as stacked bars, with each month's total budget when a budget plugin provides one. When the budget covers only some accounts, it shows spending as the budget counts it, or all accounts.",
   "kinds": [
     "view"

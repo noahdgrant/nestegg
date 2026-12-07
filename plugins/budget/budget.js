@@ -67,7 +67,7 @@ function incomeCard(s) {
   const planned = el("input", {
     "aria-label": "Planned income",
     placeholder: "0.00",
-    value: s.planned_cents != null ? (s.planned_cents / 100).toFixed(2) : "",
+    value: s.planned_cents != null ? nestegg.amountText(s.planned_cents) : "",
     style: `width:110px;text-align:right;${s.income_base === "planned" ? "" : "display:none"}`,
   });
   const save = () => {
@@ -140,7 +140,7 @@ function parseTarget(raw, unit) {
 }
 
 function shownTarget(c) {
-  const f = (v) => (c.kind === "percent" ? String(v) : (v / 100).toFixed(2));
+  const f = (v) => (c.kind === "percent" ? String(v) : nestegg.amountText(v));
   if (c.kind !== "percent" && c.kind !== "fixed") return "";
   return c.max != null ? `${f(c.value)}–${f(c.max)}` : f(c.value);
 }
@@ -382,7 +382,7 @@ function planEditor() {
     const t = total();
     totalEl.replaceChildren(el("span", { class: t.over ? "neg-text" : "muted" }, `Adds up to ${t.text}${t.over ? " — more than all of it" : ""}`));
   };
-  const shown = (it, v) => (v == null ? "" : it.kind === "fixed" ? (v / 100).toFixed(2) : String(v));
+  const shown = (it, v) => (v == null ? "" : it.kind === "fixed" ? nestegg.amountText(v) : String(v));
   const rowFor = (it, i) => {
     const name = el("input", { "aria-label": `Part ${i + 1} name`, placeholder: "Name, e.g. Fun money", value: it.item });
     name.addEventListener("input", () => (it.item = name.value));

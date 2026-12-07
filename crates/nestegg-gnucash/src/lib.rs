@@ -78,11 +78,16 @@ fn is_suspense(a: &Account, root: Option<&str>) -> bool {
         && (a.name.starts_with("Imbalance-") || a.name.starts_with("Orphan-"))
 }
 
-fn cents(n: i64, d: i64, what: impl Fn() -> String) -> Result<i64> {
-    if d == 0 || (n as i128 * 100) % d as i128 != 0 {
-        bail!("{}: {n}/{d} is not a whole number of cents", what());
+/// n/d of a currency in its smallest unit (10^places of them per whole one).
+fn cents(n: i64, d: i64, places: u32, what: impl Fn() -> String) -> Result<i64> {
+    let unit = 10i128.pow(places);
+    if d == 0 || (n as i128 * unit) % d as i128 != 0 {
+        bail!(
+            "{}: {n}/{d} is not a whole number of the currency's smallest unit",
+            what()
+        );
     }
-    Ok((n as i128 * 100 / d as i128) as i64)
+    Ok((n as i128 * unit / d as i128) as i64)
 }
 
 /// Import `g` into `book`, which must have no transactions or accounts of its
@@ -108,6 +113,19 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
         .as_i64()
         .ok_or_else(|| anyhow!("the book has no Uncategorized account"))?;
     let book_currency = g.currency.clone();
+    // Digits after the point, for the currencies that don't have two.
+    let decimals: HashMap<String, u32> = book
+        .query("SELECT code, decimals FROM v_currencies")?
+        .rows
+        .iter()
+        .filter_map(|r| {
+            Some((
+                r["code"].as_str()?.to_string(),
+                r["decimals"].as_u64()? as u32,
+            ))
+        })
+        .collect();
+    let places = |currency: &str| decimals.get(currency).copied().unwrap_or(2);
 
     let by_guid: HashMap<&str, &Account> =
         g.accounts.iter().map(|a| (a.guid.as_str(), a)).collect();
@@ -206,8 +224,15 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
         let mut postings = Vec::new();
         let mut ok = true;
         for s in &t.splits {
-            let amount = cents(s.quantity.0, s.quantity.1, what);
-            let value = cents(s.value.0, s.value.1, what);
+            let acct = currency_of(&s.account);
+            // Suspense accounts take the split's value, in the transaction's currency.
+            let amount_places = places(if suspense(&s.account) {
+                &t.currency
+            } else {
+                &acct
+            });
+            let amount = cents(s.quantity.0, s.quantity.1, amount_places, what);
+            let value = cents(s.value.0, s.value.1, places(&t.currency), what);
             let (amount, value) = match (amount, value) {
                 (Ok(a), Ok(v)) => (a, v),
                 (Err(e), _) | (_, Err(e)) => {
@@ -216,7 +241,6 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
                     break;
                 }
             };
-            let acct = currency_of(&s.account);
             // GnuCash: quantity is in the account's currency, value in the
             // transaction's. Nestegg: amount in the account's, value in the book's.
             let (amount, value) = if suspense(&s.account) {
@@ -395,8 +419,13 @@ pub fn import(book: &mut Book, g: &GnuCash, ctx: &Ctx, dry_run: bool) -> Result<
             for s in &t.splits {
                 if let Ok(id) = id_of(&s.account) {
                     // Suspense splits became Uncategorized at their value.
-                    let n = if suspense(&s.account) { s.value } else { s.quantity };
-                    *expected.entry(id).or_default() += cents(n.0, n.1, String::new).unwrap_or(0);
+                    let (n, c) = if suspense(&s.account) {
+                        (s.value, t.currency.clone())
+                    } else {
+                        (s.quantity, currency_of(&s.account))
+                    };
+                    *expected.entry(id).or_default() +=
+                        cents(n.0, n.1, places(&c), String::new).unwrap_or(0);
                 }
             }
         }

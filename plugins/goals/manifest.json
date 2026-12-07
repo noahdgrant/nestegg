@@ -1,7 +1,7 @@
 {
   "id": "goals",
   "name": "Savings goals",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Things you're saving for, with an amount and a date: how much is set aside, how much is left, and what to save each month to get there. Each month's amount goes to budgets as a saving target for the goal's account.",
   "kinds": [
     "view",

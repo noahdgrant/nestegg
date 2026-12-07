@@ -375,7 +375,13 @@ fn a_book_from_before_plugins_were_renamed_keeps_its_plugin_data_and_undo() {
     // Put it back the way schema V5 stored it.
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(
-        r#"ALTER TABLE plugin_data RENAME COLUMN plugin_id TO mod_id;
+        r#"DROP VIEW v_balances; DROP VIEW v_rates; DROP VIEW v_accounts; DROP VIEW v_book;
+           DROP VIEW v_currencies; DROP TABLE currencies;
+           CREATE VIEW v_book AS SELECT 'USD' AS currency;
+           CREATE VIEW v_accounts AS SELECT 1 AS id;
+           CREATE VIEW v_rates AS SELECT 1 AS rate;
+           CREATE VIEW v_balances AS SELECT 1 AS account_id;
+           ALTER TABLE plugin_data RENAME COLUMN plugin_id TO mod_id;
            ALTER TABLE plugin_data RENAME TO mod_data;
            UPDATE changes SET actor = 'mod:budget', action = 'mod.data.put',
                args_json = replace(args_json, '"plugin_id":', '"mod_id":'),

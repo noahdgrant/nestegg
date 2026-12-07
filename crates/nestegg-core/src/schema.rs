@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use crate::error::Result;
 
 /// Ordered migrations; index + 1 is the schema version stored in `user_version`.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
 
 /// The schema version a fully migrated book has.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;
@@ -277,6 +277,104 @@ UPDATE changes SET action = 'plugin.data.' || substr(action, 10), args_json = re
 WHERE action LIKE 'mod.data.%';
 UPDATE changes SET inverse_json = replace(replace(inverse_json, '"op":"restore_mod_data"', '"op":"restore_plugin_data"'), '"mod_id":', '"plugin_id":')
 WHERE inverse_json LIKE '%"op":"restore_mod_data"%';
+"#;
+
+/// Currencies without cents. Amounts are whole numbers of a currency's
+/// smallest unit: a cent for most, a yen for JPY, a fils (1/1000) for KWD.
+/// The `_cents` columns keep their names. `currencies` lists the ISO 4217
+/// currencies whose minor unit isn't a hundredth; any other has two decimals.
+/// Rates stay in whole units ("1 USD = 1.35 CAD"), so converting scales by the
+/// difference in decimals. Books made before this counted every currency in
+/// hundredths, so amounts in the listed currencies are rescaled.
+const V7: &str = r#"
+CREATE TABLE currencies (
+    code      TEXT PRIMARY KEY,
+    decimals  INTEGER NOT NULL CHECK (decimals BETWEEN 0 AND 4),
+    unit      INTEGER NOT NULL  -- 10^decimals: smallest units per whole unit
+) WITHOUT ROWID;
+INSERT INTO currencies (code, decimals, unit) VALUES
+    ('BIF', 0, 1), ('CLP', 0, 1), ('DJF', 0, 1), ('GNF', 0, 1), ('ISK', 0, 1),
+    ('JPY', 0, 1), ('KMF', 0, 1), ('KRW', 0, 1), ('PYG', 0, 1), ('RWF', 0, 1),
+    ('UGX', 0, 1), ('UYI', 0, 1), ('VND', 0, 1), ('VUV', 0, 1), ('XAF', 0, 1),
+    ('XOF', 0, 1), ('XPF', 0, 1),
+    ('BHD', 3, 1000), ('IQD', 3, 1000), ('JOD', 3, 1000), ('KWD', 3, 1000),
+    ('LYD', 3, 1000), ('OMR', 3, 1000), ('TND', 3, 1000),
+    ('CLF', 4, 10000), ('UYW', 4, 10000);
+
+-- Rescale what was stored in hundredths.
+UPDATE postings SET amount_cents = CAST(ROUND(amount_cents *
+    (SELECT c.unit / 100.0 FROM accounts a JOIN currencies c ON c.code = a.currency WHERE a.id = postings.account_id)) AS INTEGER)
+WHERE account_id IN (SELECT a.id FROM accounts a JOIN currencies c ON c.code = a.currency);
+UPDATE postings SET value_cents = CAST(ROUND(value_cents *
+    (SELECT c.unit / 100.0 FROM book_settings s JOIN currencies c ON c.code = s.value WHERE s.key = 'currency')) AS INTEGER)
+WHERE value_cents IS NOT NULL
+  AND EXISTS (SELECT 1 FROM book_settings s JOIN currencies c ON c.code = s.value WHERE s.key = 'currency');
+UPDATE import_rows SET raw_json = json_set(raw_json, '$.amount_cents', CAST(ROUND(json_extract(raw_json, '$.amount_cents') *
+    (SELECT c.unit / 100.0 FROM accounts a JOIN currencies c ON c.code = a.currency WHERE a.id = import_rows.account_id)) AS INTEGER))
+WHERE account_id IN (SELECT a.id FROM accounts a JOIN currencies c ON c.code = a.currency);
+
+DROP VIEW v_book;
+DROP VIEW v_accounts;
+DROP VIEW v_rates;
+DROP VIEW v_balances;
+
+-- decimals: how many digits follow the point; unit: smallest units per
+-- whole unit (100 for CAD, 1 for JPY).
+CREATE VIEW v_currencies AS
+SELECT code, decimals, unit FROM currencies;
+
+CREATE VIEW v_book AS
+SELECT s.value AS currency, COALESCE(c.decimals, 2) AS decimals, COALESCE(c.unit, 100) AS unit
+FROM book_settings s LEFT JOIN currencies c ON c.code = s.value
+WHERE s.key = 'currency';
+
+CREATE VIEW v_accounts AS
+WITH RECURSIVE tree(id, path) AS (
+    SELECT id, name FROM accounts WHERE parent_id IS NULL
+    UNION ALL
+    SELECT a.id, tree.path || ':' || a.name FROM accounts a JOIN tree ON a.parent_id = tree.id
+)
+SELECT a.id, a.name, a.kind, a.parent_id, a.archived, a.system_key, COALESCE(tree.path, a.name) AS path,
+       a.currency, COALESCE(c.decimals, 2) AS decimals
+FROM accounts a LEFT JOIN tree ON tree.id = a.id LEFT JOIN currencies c ON c.code = a.currency;
+
+-- Book-currency units per unit of `currency` (1 USD = 1.35 CAD): set ones,
+-- and the rates money was actually exchanged at, from transfers between an
+-- account in the book's currency and one in another (values Nestegg worked
+-- out from a rate don't count, or rounding would feed back into later rates).
+CREATE VIEW v_rates AS
+SELECT date, currency, rate, 'price' AS source FROM prices
+UNION ALL
+SELECT t.date, a.currency,
+       CAST(p.value_cents AS REAL) / p.amount_cents * COALESCE(c.unit, 100) / b.unit, 'transaction'
+FROM postings p
+JOIN transactions t ON t.id = p.transaction_id
+JOIN accounts a ON a.id = p.account_id AND a.kind IN ('asset', 'liability')
+LEFT JOIN currencies c ON c.code = a.currency
+CROSS JOIN v_book b
+WHERE p.value_cents IS NOT NULL AND p.amount_cents <> 0 AND p.value_cents <> 0
+  AND EXISTS (
+    SELECT 1 FROM postings q JOIN accounts qa ON qa.id = q.account_id
+    WHERE q.transaction_id = p.transaction_id AND q.value_cents IS NULL
+      AND qa.kind IN ('asset', 'liability')
+  );
+
+-- balance_cents is in the account's currency; book_cents is that balance in
+-- the book's currency at the latest rate (NULL if no rate is known).
+CREATE VIEW v_balances AS
+SELECT a.id AS account_id, a.name AS account_name, a.kind, a.archived,
+       COALESCE(SUM(p.amount_cents), 0) AS balance_cents,
+       a.currency,
+       CASE WHEN a.currency = b.currency THEN COALESCE(SUM(p.amount_cents), 0)
+            ELSE CAST(ROUND(COALESCE(SUM(p.amount_cents), 0) *
+                 (SELECT r.rate FROM v_rates r WHERE r.currency = a.currency ORDER BY r.date DESC LIMIT 1)
+                 * b.unit / COALESCE(c.unit, 100)) AS INTEGER)
+       END AS book_cents
+FROM accounts a
+CROSS JOIN v_book b
+LEFT JOIN currencies c ON c.code = a.currency
+LEFT JOIN postings p ON p.account_id = a.id
+GROUP BY a.id;
 "#;
 
 pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
