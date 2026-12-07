@@ -3,6 +3,9 @@ name = "nestegg-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Nestegg's ledger: accounts, double-entry transactions, import staging, undo and query views on SQLite"
+repository.workspace = true
+categories = ["finance"]
 
 [dependencies]
 chrono = { version = "0.4.45", features = ["serde"] }

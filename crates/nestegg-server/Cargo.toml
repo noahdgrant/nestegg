@@ -3,6 +3,9 @@ name = "nestegg-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Nestegg's local web server, UI kit and agent guide"
+repository.workspace = true
+categories = ["finance"]
 
 [dependencies]
 anyhow = "1.0.105"

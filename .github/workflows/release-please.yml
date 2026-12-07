@@ -3,8 +3,13 @@ name: release-please
 # Each push to main opens or updates the release pull request: the next version and the changelog,
 # worked out from the Conventional Commits on main since the last release (`feat` raises the minor
 # version, `fix` the patch; a `!` or a `BREAKING CHANGE:` footer the minor one while the version is
-# 0.x). Merging that pull request makes the tag vX.Y.Z and a GitHub release. Config:
+# 0.x). Merging that pull request makes the tag vX.Y.Z and a GitHub release, builds the binaries
+# for it (release-binaries.yml) and publishes the crates to crates.io. Config:
 # release-please-config.json and .release-please-manifest.json.
+#
+# The repository secret CARGO_REGISTRY_TOKEN (a crates.io API token with publish-new and
+# publish-update scopes) is needed to publish; without it the release still happens and the
+# publish job says it skipped.
 #
 # The repository secret RELEASE_PLEASE_TOKEN (a personal access token with contents and
 # pull-requests write) makes the release pull request and its commits come from a person, so CI
@@ -30,8 +35,12 @@ jobs:
     name: Release pull request
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@v4
+        id: release
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
           config-file: release-please-config.json
@@ -81,3 +90,42 @@ jobs:
           git push origin "HEAD:$BRANCH"
           # The pushed lock must be one that `--locked` accepts.
           cargo metadata --locked --format-version 1 > /dev/null
+
+  binaries:
+    name: Release binaries
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: ./.github/workflows/release-binaries.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
+
+  publish:
+    name: Publish to crates.io
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - name: Is there a crates.io token?
+        id: token
+        run: |
+          if [ -n "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No CARGO_REGISTRY_TOKEN secret, so nothing was published to crates.io."
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.token.outputs.present == 'true'
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.token.outputs.present == 'true'
+
+      # Publishes every crate in dependency order, waiting for each to be available.
+      - name: Publish
+        if: steps.token.outputs.present == 'true'
+        run: cargo publish --workspace --locked

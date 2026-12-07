@@ -7,12 +7,9 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "manifest.json",
-                include_str!("../../../plugins/generic-csv/manifest.json"),
+                include_str!("../plugins/generic-csv/manifest.json"),
             ),
-            (
-                "main.js",
-                include_str!("../../../plugins/generic-csv/main.js"),
-            ),
+            ("main.js", include_str!("../plugins/generic-csv/main.js")),
         ],
     ),
     (
@@ -20,11 +17,11 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "manifest.json",
-                include_str!("../../../plugins/history-classifier/manifest.json"),
+                include_str!("../plugins/history-classifier/manifest.json"),
             ),
             (
                 "main.js",
-                include_str!("../../../plugins/history-classifier/main.js"),
+                include_str!("../plugins/history-classifier/main.js"),
             ),
         ],
     ),
@@ -33,20 +30,14 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "manifest.json",
-                include_str!("../../../plugins/import-review/manifest.json"),
+                include_str!("../plugins/import-review/manifest.json"),
             ),
-            (
-                "main.js",
-                include_str!("../../../plugins/import-review/main.js"),
-            ),
+            ("main.js", include_str!("../plugins/import-review/main.js")),
             (
                 "view.html",
-                include_str!("../../../plugins/import-review/view.html"),
+                include_str!("../plugins/import-review/view.html"),
             ),
-            (
-                "view.js",
-                include_str!("../../../plugins/import-review/view.js"),
-            ),
+            ("view.js", include_str!("../plugins/import-review/view.js")),
         ],
     ),
     (
@@ -54,15 +45,15 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "manifest.json",
-                include_str!("../../../plugins/accounts-sidebar/manifest.json"),
+                include_str!("../plugins/accounts-sidebar/manifest.json"),
             ),
             (
                 "index.html",
-                include_str!("../../../plugins/accounts-sidebar/index.html"),
+                include_str!("../plugins/accounts-sidebar/index.html"),
             ),
             (
                 "sidebar.js",
-                include_str!("../../../plugins/accounts-sidebar/sidebar.js"),
+                include_str!("../plugins/accounts-sidebar/sidebar.js"),
             ),
         ],
     ),
@@ -71,15 +62,12 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "manifest.json",
-                include_str!("../../../plugins/register/manifest.json"),
+                include_str!("../plugins/register/manifest.json"),
             ),
-            (
-                "index.html",
-                include_str!("../../../plugins/register/index.html"),
-            ),
+            ("index.html", include_str!("../plugins/register/index.html")),
             (
                 "register.js",
-                include_str!("../../../plugins/register/register.js"),
+                include_str!("../plugins/register/register.js"),
             ),
         ],
     ),
@@ -88,37 +76,25 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "manifest.json",
-                include_str!("../../../plugins/budget/manifest.json"),
+                include_str!("../plugins/budget/manifest.json"),
             ),
-            ("main.js", include_str!("../../../plugins/budget/main.js")),
-            (
-                "amounts.sql",
-                include_str!("../../../plugins/budget/amounts.sql"),
-            ),
+            ("main.js", include_str!("../plugins/budget/main.js")),
+            ("amounts.sql", include_str!("../plugins/budget/amounts.sql")),
             (
                 "accounts.sql",
-                include_str!("../../../plugins/budget/accounts.sql"),
+                include_str!("../plugins/budget/accounts.sql"),
             ),
             (
                 "postings.sql",
-                include_str!("../../../plugins/budget/postings.sql"),
+                include_str!("../plugins/budget/postings.sql"),
             ),
             (
                 "crossings.sql",
-                include_str!("../../../plugins/budget/crossings.sql"),
+                include_str!("../plugins/budget/crossings.sql"),
             ),
-            (
-                "index.html",
-                include_str!("../../../plugins/budget/index.html"),
-            ),
-            (
-                "budget.css",
-                include_str!("../../../plugins/budget/budget.css"),
-            ),
-            (
-                "budget.js",
-                include_str!("../../../plugins/budget/budget.js"),
-            ),
+            ("index.html", include_str!("../plugins/budget/index.html")),
+            ("budget.css", include_str!("../plugins/budget/budget.css")),
+            ("budget.js", include_str!("../plugins/budget/budget.js")),
         ],
     ),
     (
@@ -126,23 +102,20 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "manifest.json",
-                include_str!("../../../plugins/investments/manifest.json"),
+                include_str!("../plugins/investments/manifest.json"),
             ),
-            (
-                "main.js",
-                include_str!("../../../plugins/investments/main.js"),
-            ),
+            ("main.js", include_str!("../plugins/investments/main.js")),
             (
                 "index.html",
-                include_str!("../../../plugins/investments/index.html"),
+                include_str!("../plugins/investments/index.html"),
             ),
             (
                 "investments.css",
-                include_str!("../../../plugins/investments/investments.css"),
+                include_str!("../plugins/investments/investments.css"),
             ),
             (
                 "investments.js",
-                include_str!("../../../plugins/investments/investments.js"),
+                include_str!("../plugins/investments/investments.js"),
             ),
         ],
     ),
@@ -151,22 +124,13 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "manifest.json",
-                include_str!("../../../plugins/goals/manifest.json"),
+                include_str!("../plugins/goals/manifest.json"),
             ),
-            ("main.js", include_str!("../../../plugins/goals/main.js")),
-            (
-                "amounts.sql",
-                include_str!("../../../plugins/goals/amounts.sql"),
-            ),
-            (
-                "index.html",
-                include_str!("../../../plugins/goals/index.html"),
-            ),
-            (
-                "goals.css",
-                include_str!("../../../plugins/goals/goals.css"),
-            ),
-            ("goals.js", include_str!("../../../plugins/goals/goals.js")),
+            ("main.js", include_str!("../plugins/goals/main.js")),
+            ("amounts.sql", include_str!("../plugins/goals/amounts.sql")),
+            ("index.html", include_str!("../plugins/goals/index.html")),
+            ("goals.css", include_str!("../plugins/goals/goals.css")),
+            ("goals.js", include_str!("../plugins/goals/goals.js")),
         ],
     ),
     (
@@ -174,19 +138,19 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "manifest.json",
-                include_str!("../../../plugins/spending-chart/manifest.json"),
+                include_str!("../plugins/spending-chart/manifest.json"),
             ),
             (
                 "index.html",
-                include_str!("../../../plugins/spending-chart/index.html"),
+                include_str!("../plugins/spending-chart/index.html"),
             ),
             (
                 "chart.css",
-                include_str!("../../../plugins/spending-chart/chart.css"),
+                include_str!("../plugins/spending-chart/chart.css"),
             ),
             (
                 "chart.js",
-                include_str!("../../../plugins/spending-chart/chart.js"),
+                include_str!("../plugins/spending-chart/chart.js"),
             ),
         ],
     ),
@@ -195,11 +159,11 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "manifest.json",
-                include_str!("../../../plugins/transfer-matcher/manifest.json"),
+                include_str!("../plugins/transfer-matcher/manifest.json"),
             ),
             (
                 "main.js",
-                include_str!("../../../plugins/transfer-matcher/main.js"),
+                include_str!("../plugins/transfer-matcher/main.js"),
             ),
         ],
     ),
@@ -207,21 +171,21 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         "conscious-spending-plan",
         &[(
             "manifest.json",
-            include_str!("../../../plugins/conscious-spending-plan/manifest.json"),
+            include_str!("../plugins/conscious-spending-plan/manifest.json"),
         )],
     ),
     (
         "pay-yourself-first",
         &[(
             "manifest.json",
-            include_str!("../../../plugins/pay-yourself-first/manifest.json"),
+            include_str!("../plugins/pay-yourself-first/manifest.json"),
         )],
     ),
     (
         "fifty-thirty-twenty",
         &[(
             "manifest.json",
-            include_str!("../../../plugins/fifty-thirty-twenty/manifest.json"),
+            include_str!("../plugins/fifty-thirty-twenty/manifest.json"),
         )],
     ),
 ];

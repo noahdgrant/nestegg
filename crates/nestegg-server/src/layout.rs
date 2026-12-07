@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-pub const DEFAULT_LAYOUT: &str = include_str!("../../../layouts/main.json");
+pub const DEFAULT_LAYOUT: &str = include_str!("../layouts/main.json");
 
 /// The layout the shell shows. A broken edit keeps the last good layout and
 /// reports the error, so the screen never goes blank.
