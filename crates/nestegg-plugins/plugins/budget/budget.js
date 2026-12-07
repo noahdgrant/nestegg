@@ -271,7 +271,8 @@ function savingSection(s, byId) {
     shown.length
       ? el(
           "table",
-          { class: "data" },
+          { class: "data budget-table" },
+          budgetCols(),
           el("thead", {}, el("tr", {},
             el("th", {}, "Account"), el("th", {}, "Target"), el("th", { class: "num" }, "Goal"),
             el("th", { class: "num" }, "Saved"), el("th", { class: "num" }, "Still to save"), el("th", {}, ""))),
@@ -281,6 +282,10 @@ function savingSection(s, byId) {
     choices.length ? el("div", {}, add) : null,
   ];
 }
+
+/** The spending and saving tables share column widths so their columns line up. */
+const budgetCols = () =>
+  el("colgroup", {}, ["name", "target", "num", "num", "num", "bar"].map((c) => el("col", { class: `col-${c}` })));
 
 const pctText = (lo, hi) => (hi != null && hi > lo ? `${lo}–${hi}%` : `${lo}%`);
 const targetText = (it) =>
@@ -649,7 +654,8 @@ async function render() {
     el("h3", { style: "margin:8px 0 0" }, "Spending"),
     el(
       "table",
-      { class: "data" },
+      { class: "data budget-table" },
+      budgetCols(),
       el("thead", {}, el("tr", {},
         el("th", {}, "Category"), el("th", {}, "Target"), el("th", { class: "num" }, "Budget"),
         el("th", { class: "num" }, "Spent"), el("th", { class: "num" }, "Left"), el("th", {}, ""))),

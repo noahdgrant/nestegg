@@ -72,9 +72,13 @@ SELECT month, category_id, kind, value, max, income_base, base_cents, amount_cen
       LEFT JOIN targets t ON t.category_id = c.category_id
       LEFT JOIN overrides o ON o.month = b.month AND o.category_id = c.category_id
     )
+  -- Percent targets share the month's income by largest remainder: each gets
+  -- its whole cents, and the cents left over go to those with the biggest
+  -- fractions, so targets adding up to 100% come to exactly the income
+  -- (rounding each on its own can leave a cent over or short).
   SELECT month, category_id, kind, value, max, income_base, base_cents,
     CASE kind
-      WHEN 'percent' THEN CAST(ROUND(base_cents * value / 100.0) AS INTEGER)
+      WHEN 'percent' THEN whole + (CASE WHEN rank_in_month <= spare THEN 1 ELSE 0 END)
       ELSE CAST(value AS INTEGER)
     END AS amount_cents,
     CASE
@@ -82,6 +86,15 @@ SELECT month, category_id, kind, value, max, income_base, base_cents, amount_cen
       WHEN kind = 'percent' THEN CAST(ROUND(base_cents * max / 100.0) AS INTEGER)
       ELSE CAST(max AS INTEGER)
     END AS max_cents
-  FROM cells
-  WHERE kind IN ('percent', 'fixed')
+  FROM (
+    SELECT *,
+      CAST(ROUND(SUM(exact) OVER (PARTITION BY month, kind)) AS INTEGER)
+        - SUM(whole) OVER (PARTITION BY month, kind) AS spare,
+      ROW_NUMBER() OVER (PARTITION BY month, kind ORDER BY exact - whole DESC, category_id) AS rank_in_month
+    FROM (
+      SELECT *, base_cents * value / 100.0 AS exact, CAST(base_cents * value / 100.0 AS INTEGER) AS whole
+      FROM cells
+      WHERE kind IN ('percent', 'fixed')
+    )
+  )
 )

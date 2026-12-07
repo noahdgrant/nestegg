@@ -14,7 +14,12 @@
 .bar { position: relative; height: 8px; border-radius: 4px; background: var(--surface-2); min-width: 80px; overflow: hidden; }
 .bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--accent); }
 .bar.over > span { background: var(--negative); }
-td.bar-cell { width: 18%; }
+table.budget-table { table-layout: fixed; }
+table.budget-table col.col-name { width: 26%; }
+table.budget-table col.col-target { width: 25%; }
+table.budget-table col.col-num { width: 11%; }
+table.budget-table col.col-bar { width: 16%; }
+table.budget-table td { overflow-wrap: anywhere; }
 .neg-text { color: var(--negative); }
 tr.group > td.group-name { font-weight: 600; }
 .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }

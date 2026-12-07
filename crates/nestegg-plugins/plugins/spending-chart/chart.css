@@ -12,3 +12,8 @@
 .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .budget-key { width: 16px; height: 0; border-top: 2px dashed var(--text); display: inline-block; }
 .table-wrap { overflow-x: auto; }
+.other-toggle { all: unset; cursor: pointer; }
+.other-toggle:hover { text-decoration: underline; }
+.other-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+tr.other-item td { font-size: 13px; color: var(--muted); }
+tr.other-item td:first-child { padding-left: 40px; }
