@@ -131,6 +131,19 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "transfer-matcher",
+        &[
+            (
+                "manifest.json",
+                include_str!("../../../plugins/transfer-matcher/manifest.json"),
+            ),
+            (
+                "main.js",
+                include_str!("../../../plugins/transfer-matcher/main.js"),
+            ),
+        ],
+    ),
+    (
         "conscious-spending-plan",
         &[(
             "manifest.json",

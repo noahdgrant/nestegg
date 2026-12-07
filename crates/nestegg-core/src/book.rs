@@ -657,6 +657,9 @@ fn exec(
                 }],
             ))
         }
+        Action::TransactionMatchTransfer { id, other_id } => {
+            match_transfer(conn, *id, *other_id, events)
+        }
         Action::ImportRows {
             account_id,
             file_name,
@@ -824,6 +827,131 @@ fn fingerprint(row: &ImportRow, seq: usize) -> String {
             format!("{}|{}|{}|{}", row.date, row.amount_cents, payee, seq)
         }
     }
+}
+
+/// Indexes of a transaction's postings on asset or liability accounts, and of
+/// the rest (its category side).
+fn sides(conn: &Connection, t: &Transaction) -> Result<(Vec<usize>, Vec<usize>)> {
+    let (mut own, mut cat) = (Vec::new(), Vec::new());
+    for (i, p) in t.postings.iter().enumerate() {
+        if matches!(
+            load_account(conn, p.account_id)?.kind,
+            AccountKind::Asset | AccountKind::Liability
+        ) {
+            own.push(i);
+        } else {
+            cat.push(i);
+        }
+    }
+    Ok((own, cat))
+}
+
+fn match_transfer(
+    conn: &Connection,
+    id: i64,
+    other_id: i64,
+    events: &mut Vec<Event>,
+) -> Result<(Value, Vec<Inverse>)> {
+    if id == other_id {
+        return Err(Error::invalid("id and other_id are the same transaction"));
+    }
+    let a = load_transaction(conn, id)?;
+    let b = load_transaction(conn, other_id)?;
+    let unc = uncategorized_id(conn)?;
+    let (b_own, b_cat) = sides(conn, &b)?;
+    let [bi] = b_own[..] else {
+        return Err(Error::invalid(format!(
+            "transaction {other_id} isn't a single entry in one account"
+        )));
+    };
+    if b_cat.iter().any(|&i| b.postings[i].account_id != unc) {
+        return Err(Error::invalid(format!(
+            "transaction {other_id} already has a category; only an uncategorized entry can be merged into a transfer"
+        )));
+    }
+    let pb = &b.postings[bi];
+    let (a_own, a_cat) = sides(conn, &a)?;
+    let uncategorized_entry =
+        a_own.len() == 1 && a_cat.iter().all(|&i| a.postings[i].account_id == unc);
+    let postings = if uncategorized_entry {
+        let pa = &a.postings[a_own[0]];
+        if pa.account_id == pb.account_id {
+            return Err(Error::invalid(
+                "both entries are in the same account; a transfer is between two accounts",
+            ));
+        }
+        if pa.amount_cents.signum() == pb.amount_cents.signum() {
+            return Err(Error::invalid(
+                "both entries move money the same way; a transfer goes out of one account and into the other",
+            ));
+        }
+        let (xa, xb) = (
+            load_account(conn, pa.account_id)?,
+            load_account(conn, pb.account_id)?,
+        );
+        let book = book_currency(conn)?;
+        let (mut pa2, mut pb2) = (pa.clone(), pb.clone());
+        if xa.currency == xb.currency {
+            if pa.amount_cents != -pb.amount_cents {
+                return Err(Error::invalid(format!(
+                    "the amounts differ ({} and {}); a transfer in one currency moves the same amount",
+                    pa.amount_cents, pb.amount_cents
+                )));
+            }
+            pb2.value_cents = pa.value_cents.map(|v| -v);
+        } else if xa.currency == book {
+            // What actually arrived sets the rate.
+            pb2.value_cents = Some(-pa.amount_cents);
+        } else if xb.currency == book {
+            pa2.value_cents = Some(-pb.amount_cents);
+        } else {
+            pb2.value_cents = Some(-pa.value_cents.unwrap_or(pa.amount_cents));
+        }
+        Some(vec![pa2, pb2])
+    } else if a_own.len() == 2 && a_cat.is_empty() {
+        // Already a transfer: b must be a copy of its side in b's account.
+        let Some(&dup) = a_own
+            .iter()
+            .find(|&&i| a.postings[i].account_id == pb.account_id)
+        else {
+            return Err(Error::invalid(format!(
+                "transaction {id} is a transfer between two other accounts"
+            )));
+        };
+        if a.postings[dup].amount_cents != pb.amount_cents {
+            return Err(Error::invalid(format!(
+                "transaction {id} moves {} in that account, not {}",
+                a.postings[dup].amount_cents, pb.amount_cents
+            )));
+        }
+        None
+    } else {
+        return Err(Error::invalid(format!(
+            "transaction {id} must be an uncategorized entry in one account, or a transfer"
+        )));
+    };
+
+    if let Some(postings) = &postings {
+        conn.execute("DELETE FROM postings WHERE transaction_id = ?1", [id])?;
+        insert_postings(conn, id, postings)?;
+        events.push(changed(id, "updated"));
+    }
+    conn.execute("DELETE FROM transactions WHERE id = ?1", [other_id])?;
+    if let Some(row) = b.import_row_id {
+        // Its bank row now stands for the transfer, so it's never re-imported.
+        conn.execute(
+            "UPDATE import_rows SET transaction_id = ?1 WHERE id = ?2",
+            params![id, row],
+        )?;
+    }
+    events.push(changed(other_id, "deleted"));
+    Ok((
+        json!({ "id": id, "removed": other_id, "merged": postings.is_some() }),
+        vec![
+            Inverse::RestoreTransaction { transaction: a },
+            Inverse::RestoreTransaction { transaction: b },
+        ],
+    ))
 }
 
 fn import_rows(
@@ -1316,6 +1444,13 @@ fn apply_inverse(conn: &Connection, op: &Inverse) -> Result<()> {
                 params![t.id, t.date.to_string(), t.payee, t.memo, t.import_row_id],
             )?;
             insert_postings(conn, t.id, &t.postings)?;
+            // Deleting it unlinked its bank row; link it again.
+            if let Some(row) = t.import_row_id {
+                conn.execute(
+                    "UPDATE import_rows SET transaction_id = ?1 WHERE id = ?2",
+                    params![t.id, row],
+                )?;
+            }
         }
     }
     Ok(())

@@ -42,6 +42,10 @@ pub enum Action {
     /// Move a transaction's single category posting to another category.
     #[serde(rename = "transaction.set_category")]
     TransactionSetCategory { id: i64, category_id: i64 },
+    /// Two entries for one transfer between your own accounts (each side
+    /// imported from its account's CSV): merge `other_id` into `id`.
+    #[serde(rename = "transaction.match_transfer")]
+    TransactionMatchTransfer { id: i64, other_id: i64 },
     /// Stage parsed rows from a file, skip duplicates, create transactions.
     #[serde(rename = "import.rows")]
     ImportRows {
@@ -114,6 +118,7 @@ impl Action {
             Action::TransactionUpdate(_) => "transaction.update",
             Action::TransactionDelete { .. } => "transaction.delete",
             Action::TransactionSetCategory { .. } => "transaction.set_category",
+            Action::TransactionMatchTransfer { .. } => "transaction.match_transfer",
             Action::ImportRows { .. } => "import.rows",
             Action::BookSetCurrency { .. } => "book.set_currency",
             Action::PriceSet { .. } => "price.set",
@@ -131,6 +136,7 @@ impl Action {
         "transaction.update",
         "transaction.delete",
         "transaction.set_category",
+        "transaction.match_transfer",
         "import.rows",
         "book.set_currency",
         "price.set",
@@ -172,6 +178,11 @@ impl Action {
             "transaction.set_category",
             "Move a transaction's one category posting to another category.",
             r#"{"id":7,"category_id":3}"#,
+        ),
+        (
+            "transaction.match_transfer",
+            "Merge two entries of one transfer between your own accounts, such as a card payment imported from both the chequing and the card CSV. other_id must be an uncategorized entry in one account; id an uncategorized entry in another, or a transfer that already has other_id's side. id becomes the transfer, other_id is deleted, and re-importing other_id's CSV row won't bring it back.",
+            r#"{"id":7,"other_id":12}"#,
         ),
         (
             "import.rows",

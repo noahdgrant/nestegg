@@ -915,6 +915,94 @@ fn a_budget_plan_sets_up_groups_and_categories_can_be_sorted_into_them() {
 }
 
 #[test]
+fn a_transfer_imported_from_both_accounts_becomes_one() {
+    let (_d, mut host, chq, _food, _gas, _pay) = setup("transfers");
+    let visa = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Visa", "kind": "liability"}),
+    ));
+    let savings = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Savings", "kind": "asset"}),
+    ));
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+    let chq_csv = "Date,Description,Amount\n\
+        2026-12-01,VISA PAYMENT,-500.00\n\
+        2026-12-02,NO FRILLS,-87.43\n\
+        2026-12-03,TO SAVINGS,-100.00\n\
+        2026-12-03,TO SAVINGS,-100.00\n";
+    let visa_csv = "Date,Description,Amount\n\
+        2026-12-03,PAYMENT THANK YOU,500.00\n\
+        2026-12-04,SHELL,-60.00\n";
+    let savings_csv = "Date,Description,Amount\n2026-12-03,FROM CHEQUING,100.00\n";
+    let import = |host: &mut Host, account: i64, name: &str, csv: &str| {
+        let out = host
+            .import_file(
+                Ctx::user(),
+                account,
+                "generic-csv",
+                name,
+                csv,
+                mapping.clone(),
+            )
+            .unwrap();
+        assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+    };
+    import(&mut host, chq, "chq.csv", chq_csv);
+    import(&mut host, visa, "visa.csv", visa_csv);
+    import(&mut host, savings, "savings.csv", savings_csv);
+
+    let balance = |host: &mut Host, account: i64| {
+        host.book()
+            .query(&format!(
+                "SELECT balance_cents FROM v_balances WHERE account_id = {account}"
+            ))
+            .unwrap()
+            .rows[0]["balance_cents"]
+            .as_i64()
+            .unwrap()
+    };
+    // The payment is one transfer, so the card shows it once.
+    assert_eq!(balance(&mut host, visa), 50_000 - 6_000);
+    let transfers = host
+        .book()
+        .query(
+            "SELECT COUNT(DISTINCT transaction_id) AS n FROM v_transactions WHERE is_transfer = 1",
+        )
+        .unwrap()
+        .rows[0]["n"]
+        .clone();
+    assert_eq!(
+        transfers, 1,
+        "two identical savings transfers match one entry: left alone"
+    );
+
+    // The review queue lists each entry once.
+    let list = review(&mut host, "list", json!({}));
+    let ids: Vec<i64> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["transaction_id"].as_i64().unwrap())
+        .collect();
+    let mut unique = ids.clone();
+    unique.dedup();
+    assert_eq!(ids, unique);
+    assert_eq!(ids.len(), 7 - 1, "the card's copy of the payment is gone");
+
+    let found = host
+        .command(Ctx::user(), "transfer-matcher", "find", json!({}))
+        .unwrap()
+        .result;
+    assert_eq!(found["pairs"], json!([]));
+    assert_eq!(found["ambiguous"].as_array().unwrap().len(), 3);
+
+    // Re-importing the card's CSV doesn't bring the copy back.
+    import(&mut host, visa, "visa.csv", visa_csv);
+    assert_eq!(balance(&mut host, visa), 50_000 - 6_000);
+}
+
+#[test]
 fn a_turned_off_plugin_is_listed_but_doesnt_run() {
     let dir = TempDir::new("off");
     install_defaults(&dir.0).unwrap();
