@@ -28,6 +28,10 @@ Working today (milestones 1 to 6):
   book's currency.
 - Every change is logged with its inverse. Undo works on the last change, one change, or a group.
   Each CLI command is one group, so undoing an import also undoes what plugins did in reaction.
+- Backups: a copy of the book each time the app starts, once a day when commands run and before a
+  schema upgrade, keeping the newest 10 (`backups_kept` in `settings.json`; 0 turns them off).
+  `nestegg backup [path]`, `nestegg backups` and `nestegg restore <file>`; a restore checks the
+  file and backs up the current book first.
 - CSV import with duplicate detection (bank id when present, otherwise date + amount + payee +
   position among identical rows in the file).
 - Plugins in `~/.config/nestegg/plugins`, each in its own QuickJS sandbox with a 64 MB memory limit and a
@@ -89,7 +93,8 @@ cargo run -q -- serve          # http://127.0.0.1:7420/
 ```
 
 The book lives at `~/.local/share/nestegg/book.sqlite` and plugins and layouts in `~/.config/nestegg`
-(override with `NESTEGG_BOOK` and `NESTEGG_CONFIG`). Default plugins and the default layout are copied
+(override with `NESTEGG_BOOK` and `NESTEGG_CONFIG`), with backups in `~/.local/share/nestegg/backups`.
+Default plugins and the default layout are copied
 there on first run. On each start Nestegg updates the default plugins nobody edited and adds new
 default pages to the layout; edited plugins are kept, and `nestegg update` lists them (`--force <plugin>`
 replaces one after backing it up). `.nestegg-defaults.json` records what was installed, so a

@@ -42,6 +42,18 @@ pub fn auto_update(config_dir: &Path) -> Result<bool> {
     }
 }
 
+/// How many automatic backups of the book to keep: `{"backups_kept": 10}`.
+/// 0 turns automatic backups off.
+pub fn backups_kept(config_dir: &Path) -> Result<usize> {
+    match read(config_dir)?.get("backups_kept") {
+        None => Ok(10),
+        Some(v) => v
+            .as_u64()
+            .map(|n| n as usize)
+            .with_context(|| format!("{FILE}: backups_kept must be a whole number, got {v}")),
+    }
+}
+
 /// Plugins that are installed but turned off: `{"disabled_plugins": ["id"]}`.
 pub fn disabled_plugins(config_dir: &Path) -> Result<BTreeSet<String>> {
     match read(config_dir)?.get("disabled_plugins") {

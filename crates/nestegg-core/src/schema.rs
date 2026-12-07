@@ -5,6 +5,9 @@ use crate::error::Result;
 /// Ordered migrations; index + 1 is the schema version stored in `user_version`.
 const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
 
+/// The schema version a fully migrated book has.
+pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;
+
 /// Currencies. The book has one currency, which transactions balance in and
 /// reports use. An account can hold another currency: its postings' amounts
 /// are in that currency and each also carries `value_cents`, its worth in the

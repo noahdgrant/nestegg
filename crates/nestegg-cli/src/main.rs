@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use nestegg_core::{Action, Book, Ctx, UndoTarget};
+use nestegg_core::{Action, Book, Ctx, UndoTarget, backup};
 use nestegg_plugins::Host;
 use serde_json::{Value, json};
 
@@ -171,6 +171,20 @@ enum Command {
         #[command(subcommand)]
         command: SkillCommand,
     },
+    /// Back up the book now. Without a path the copy goes in the backups
+    /// folder next to the book, where the newest `backups_kept` (settings.json,
+    /// default 10) are kept. Nestegg also backs up by itself each time the app
+    /// starts, once a day when commands run, and before upgrading a book.
+    Backup {
+        /// Write the copy here instead; it must not exist yet.
+        path: Option<PathBuf>,
+    },
+    /// List the kept backups, oldest first.
+    Backups,
+    /// Replace the book with a backup. The backup is checked first, and the
+    /// current book is backed up before it is replaced, so a restore can be
+    /// undone by restoring that copy. Quit the app first.
+    Restore { file: PathBuf },
     /// Show recent changes, newest first.
     Log {
         #[arg(long, default_value_t = 20)]
@@ -250,12 +264,11 @@ impl Cli {
 
     fn open_book(&self) -> Result<Book> {
         let path = self.book_path()?;
-        if let Some(dir) = path.parent()
-            && !dir.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        }
-        Book::open(&path).with_context(|| format!("opening book {}", path.display()))
+        nestegg_server::backups::open_book(
+            &path,
+            &self.config_dir()?,
+            nestegg_server::backups::When::Daily,
+        )
     }
 
     /// Open the book with plugins loaded, installing or updating default plugins
@@ -553,5 +566,31 @@ fn main() -> Result<()> {
             print(&json!({ "undone": undone }))
         }
         Command::Log { limit } => print(&cli.open_book()?.changes(*limit)?),
+        Command::Backup { path } => {
+            // Not open_book: its automatic backup would make a second copy.
+            let book_path = cli.book_path()?;
+            let (book, _) = backup::open_upgrading(&book_path, &backup::dir_for(&book_path))?;
+            let written = match path {
+                Some(p) => {
+                    backup::write_to(&book, p)?;
+                    p.clone()
+                }
+                None => {
+                    let dir = backup::dir_for(&cli.book_path()?);
+                    let p = backup::take(&book, &dir, None)?;
+                    let keep = nestegg_server::settings::backups_kept(&cli.config_dir()?)?;
+                    backup::prune(&dir, keep.max(1))?;
+                    p
+                }
+            };
+            print(&json!({ "backup": written }))
+        }
+        Command::Backups => print(&backup::list(&backup::dir_for(&cli.book_path()?))?),
+        Command::Restore { file } => {
+            let book = cli.book_path()?;
+            let safety = backup::restore(&book, file, &backup::dir_for(&book))
+                .with_context(|| format!("restoring {}", file.display()))?;
+            print(&json!({ "restored": file, "previous_book_saved_to": safety }))
+        }
     }
 }
