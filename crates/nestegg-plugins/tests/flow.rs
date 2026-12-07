@@ -897,7 +897,7 @@ fn a_budget_plan_sets_up_groups_and_categories_can_be_sorted_into_them() {
     .unwrap_err();
     assert!(err.contains("can't go in Fixed costs"), "{err}");
     let err = budget(&mut host, "apply_plan", json!({"plan_id": "nope"})).unwrap_err();
-    assert!(err.contains("installed plans: "), "{err}");
+    assert!(err.contains("plans: "), "{err}");
 
     let p = budget(&mut host, "plans", json!({})).unwrap();
     assert_eq!(p["applied"]["plan_id"], "conscious-spending-plan");
@@ -912,6 +912,150 @@ fn a_budget_plan_sets_up_groups_and_categories_can_be_sorted_into_them() {
         .unwrap()
         .rows;
     assert_eq!(left[0]["n"], 0);
+}
+
+#[test]
+fn a_custom_plan_can_be_saved_changed_applied_and_deleted() {
+    let (_d, mut host, _chq, _food, _gas, _pay) = setup("custom-plans");
+    let budget = |host: &mut Host, cmd: &str, args: Value| -> Result<Value, String> {
+        let out = host
+            .command(Ctx::user(), "budget", cmd, args)
+            .map_err(|e| e.to_string())?;
+        assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+        Ok(out.result)
+    };
+    let items = json!([
+        {"item": "Fixed costs", "side": "spending", "kind": "percent", "value": 50, "max": 60},
+        {"item": "Investments", "side": "saving", "value": 10},
+        {"item": "Guilt-free spending", "side": "spending", "value": 10},
+        {"item": "Giving", "side": "spending", "value": 10, "about": "Charity and gifts"},
+        {"item": "Car", "side": "saving", "kind": "fixed", "value": 25000}
+    ]);
+    let saved = budget(
+        &mut host,
+        "save_plan",
+        json!({"name": "Our plan", "description": "CSP with giving", "items": items}),
+    )
+    .unwrap();
+    let id = saved["plan_id"].as_str().unwrap().to_string();
+    assert_eq!(id, "custom-our-plan");
+
+    let p = budget(&mut host, "plans", json!({})).unwrap();
+    let mine = p["plans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["plan_id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(mine["custom"], true);
+    assert!(mine["credit"].is_null());
+    assert_eq!(mine["items"].as_array().unwrap().len(), 5);
+    assert_eq!(mine["items"][1]["kind"], "percent");
+    assert_eq!(mine["items"][4]["kind"], "fixed");
+    // Plugin plans give the same shape.
+    let csp = p["plans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["plan_id"] == "conscious-spending-plan")
+        .unwrap();
+    assert_eq!(csp["items"][0]["kind"], "percent");
+    assert_eq!(csp["items"][0]["value"], 50);
+    assert_eq!(csp["items"][0]["max"], 60);
+    assert!(csp["credit"].as_str().unwrap().contains("Ramit Sethi"));
+
+    let applied = budget(&mut host, "apply_plan", json!({"plan_id": id})).unwrap();
+    assert_eq!(applied["created"].as_array().unwrap().len(), 5);
+    let car = applied["groups"]["Car"].as_i64().unwrap();
+    let giving = applied["groups"]["Giving"].as_i64().unwrap();
+    let row = |host: &mut Host, id: i64| {
+        host.book()
+            .query(&format!(
+                "SELECT kind, value FROM budget_amounts WHERE category_id = {id} LIMIT 1"
+            ))
+            .unwrap()
+            .rows
+            .remove(0)
+    };
+    assert_eq!(row(&mut host, car)["kind"], "fixed");
+    assert_eq!(row(&mut host, car)["value"], 25000);
+    assert_eq!(row(&mut host, giving)["kind"], "percent");
+    assert_eq!(row(&mut host, giving)["value"], 10);
+
+    // Changing it keeps the id; a second plan with the same name gets its own.
+    let changed = budget(
+        &mut host,
+        "save_plan",
+        json!({"plan_id": id, "name": "Our plan", "items": [
+            {"item": "Giving", "side": "spending", "value": 12}
+        ]}),
+    )
+    .unwrap();
+    assert_eq!(changed["plan_id"], id.as_str());
+    let other = budget(
+        &mut host,
+        "save_plan",
+        json!({"name": "Our plan", "items": [{"item": "A", "side": "spending", "value": 1}]}),
+    )
+    .unwrap();
+    assert_eq!(other["plan_id"], "custom-our-plan-2");
+
+    // Mistakes are explained.
+    let bad = |host: &mut Host, items: Value| {
+        budget(host, "save_plan", json!({"name": "Bad", "items": items})).unwrap_err()
+    };
+    let err = bad(&mut host, json!([]));
+    assert!(err.contains("at least one part"), "{err}");
+    let err = bad(
+        &mut host,
+        json!([{"item": "A", "side": "spending", "value": 70},
+               {"item": "B", "side": "saving", "value": 40}]),
+    );
+    assert!(err.contains("keep them at 100% or less"), "{err}");
+    let err = bad(
+        &mut host,
+        json!([{"item": "A", "side": "spending", "value": 1},
+               {"item": "a", "side": "saving", "value": 1}]),
+    );
+    assert!(err.contains("two parts are called"), "{err}");
+    let err = bad(
+        &mut host,
+        json!([{"item": "A", "side": "elsewhere", "value": 1}]),
+    );
+    assert!(err.contains("side must be"), "{err}");
+    let err = budget(
+        &mut host,
+        "save_plan",
+        json!({"plan_id": "pay-yourself-first", "name": "X", "items": [
+            {"item": "A", "side": "spending", "value": 1}
+        ]}),
+    )
+    .unwrap_err();
+    assert!(err.contains("comes from a plugin"), "{err}");
+    let err = budget(
+        &mut host,
+        "delete_plan",
+        json!({"plan_id": "pay-yourself-first"}),
+    )
+    .unwrap_err();
+    assert!(!err.is_empty());
+
+    budget(
+        &mut host,
+        "delete_plan",
+        json!({"plan_id": "custom-our-plan-2"}),
+    )
+    .unwrap();
+    let p = budget(&mut host, "plans", json!({})).unwrap();
+    let ids: Vec<&str> = p["plans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["plan_id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"custom-our-plan"));
+    assert!(!ids.contains(&"custom-our-plan-2"));
 }
 
 #[test]

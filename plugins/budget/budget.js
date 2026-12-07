@@ -275,13 +275,59 @@ function savingSection(s, byId) {
 }
 
 const pctText = (lo, hi) => (hi != null && hi > lo ? `${lo}–${hi}%` : `${lo}%`);
+const targetText = (it) =>
+  it.kind === "fixed"
+    ? `${amountText(it.value, it.max)} a month`
+    : `${pctText(it.value, it.max)}`;
 
-/** Plans (plugins providing budget_plans) to start from. */
-function plansCard(p) {
-  if (p.plans.length === 0) {
-    return el("div", { class: "card" }, el("strong", {}, "No budget plans installed"),
-      el("p", { class: "muted", style: "margin:4px 0 0" }, "A plan is a plugin that sets up groups and targets for a way of budgeting. Ask your agent to write one, or turn one on from Plugins."));
+async function applyPlan(plan) {
+  try {
+    const r = await nestegg.command("apply_plan", { plan_id: plan.plan_id });
+    showPlans = false;
+    nestegg.toast(r.created.length ? `Added ${r.created.join(", ")}` : `${plan.name} targets set`);
+  } catch (e) {
+    nestegg.toast(e.message, "error");
   }
+}
+
+function planCard(plan, p) {
+  const inUse = p.applied?.plan_id === plan.plan_id;
+  const copy = () => {
+    editing = {
+      plan_id: null,
+      name: plan.custom ? `${plan.name} (copy)` : `My ${plan.name}`,
+      description: plan.description,
+      items: plan.items.map((it) => ({ ...it })),
+    };
+    render();
+  };
+  return el(
+    "div",
+    { class: "plan" },
+    el("div", { class: "row" }, el("strong", {}, plan.name), inUse ? el("span", { class: "chip" }, "In use") : null),
+    el("p", { class: "credit" }, plan.custom ? "Your plan" : plan.credit),
+    plan.description ? el("p", { style: "margin:4px 0" }, plan.description) : null,
+    el("ul", {}, plan.items.map((it) =>
+      el("li", {}, el("strong", {}, it.item), ` ${targetText(it)} `,
+        el("span", { class: "muted" }, it.side === "saving" ? "saved" : "spent"),
+        it.about ? [el("br"), el("span", { class: "muted small" }, it.about)] : null))),
+    el(
+      "div",
+      { class: "row plan-actions" },
+      el("button", { class: `btn${inUse ? " ghost" : ""}`, onclick: () => applyPlan(plan) }, inUse ? "Apply again" : "Use this plan"),
+      plan.custom
+        ? [
+            el("button", { class: "btn ghost", onclick: () => ((editing = { ...plan, items: plan.items.map((it) => ({ ...it })) }), render()) }, "Edit"),
+            el("button", { class: "btn ghost", onclick: () => run("delete_plan", { plan_id: plan.plan_id }) }, "Delete"),
+          ]
+        : el("button", { class: "btn ghost", title: "Copy this plan into a custom plan you can change", onclick: copy }, "Customize"),
+    ),
+  );
+}
+
+/** Plans to start from: plugin plans, custom plans, and making a new one. */
+function plansCard(p) {
+  if (editing) return planEditor();
   return el(
     "div",
     { class: "card stack" },
@@ -289,29 +335,119 @@ function plansCard(p) {
       el("button", { class: "btn ghost small", "aria-label": "Close plans", onclick: () => ((showPlans = false), render()) }, "×")),
     el("p", { class: "muted", style: "margin:0" },
       "A plan adds a group for each part of it, with its target. Nothing you have is renamed, moved or deleted, and Undo takes it all back."),
-    el("div", { class: "plans" }, p.plans.map((plan) => {
-      const inUse = p.applied?.plan_id === plan.plan_id;
-      return el(
+    el(
+      "div",
+      { class: "plans" },
+      p.plans.map((plan) => planCard(plan, p)),
+      el(
         "div",
-        { class: "plan" },
-        el("div", { class: "row" }, el("strong", {}, plan.name), inUse ? el("span", { class: "chip" }, "In use") : null),
-        el("p", { style: "margin:4px 0" }, plan.description),
-        el("ul", {}, plan.items.map((it) =>
-          el("li", {}, el("strong", {}, it.item), ` ${pctText(it.min_percent, it.max_percent)} `,
-            el("span", { class: "muted" }, it.side === "saving" ? "saved" : "spent"), el("br"), el("span", { class: "muted small" }, it.about)))),
-        el("p", { class: "muted small", style: "margin:4px 0 8px" }, plan.credit),
-        el("button", { class: `btn${inUse ? " ghost" : ""}`, onclick: async () => {
-          try {
-            const r = await nestegg.command("apply_plan", { plan_id: plan.plan_id });
-            showPlans = false;
-            nestegg.toast(r.created.length ? `Added ${r.created.join(", ")}` : `${plan.name} targets set`);
-          } catch (e) {
-            nestegg.toast(e.message, "error");
-          }
-        } }, inUse ? "Apply again" : "Use this plan"),
-      );
-    })),
+        { class: "plan custom-new" },
+        el("strong", {}, "Custom plan"),
+        el("p", { class: "credit" }, "Your own"),
+        el("p", { style: "margin:4px 0" }, "Name the parts of your budget and give each one a share of income or an amount per month. Or press Customize on a plan to start from it."),
+        el("div", { class: "row plan-actions" },
+          el("button", { class: "btn", onclick: () => ((editing = { plan_id: null, name: "", description: "", items: [blankItem("spending"), blankItem("saving")] }), render()) }, "Make your own")),
+      ),
+    ),
   );
+}
+
+const blankItem = (side) => ({ item: "", side, kind: "percent", value: null, max: null, about: "" });
+
+/** Make or change a custom plan. */
+function planEditor() {
+  const e = editing;
+  const total = () => {
+    const pct = e.items.filter((it) => it.kind === "percent");
+    const lo = pct.reduce((s, it) => s + (Number(it.value) || 0), 0);
+    const hi = pct.reduce((s, it) => s + (Number(it.max ?? it.value) || 0), 0);
+    const fixed = e.items.filter((it) => it.kind === "fixed");
+    const flo = fixed.reduce((s, it) => s + (it.value || 0), 0);
+    const fhi = fixed.reduce((s, it) => s + (it.max ?? it.value ?? 0), 0);
+    const parts = [];
+    if (pct.length) parts.push(`${pctText(Math.round(lo * 100) / 100, Math.round(hi * 100) / 100)} of income`);
+    if (fixed.length) parts.push(`${amountText(flo, fhi)} a month`);
+    return { text: parts.join(" plus ") || "nothing yet", over: lo > 100 };
+  };
+  const totalEl = el("span", {});
+  const refresh = () => {
+    const t = total();
+    totalEl.replaceChildren(el("span", { class: t.over ? "neg-text" : "muted" }, `Adds up to ${t.text}${t.over ? " — more than all of it" : ""}`));
+  };
+  const shown = (it, v) => (v == null ? "" : it.kind === "fixed" ? (v / 100).toFixed(2) : String(v));
+  const rowFor = (it, i) => {
+    const name = el("input", { "aria-label": `Part ${i + 1} name`, placeholder: "Name, e.g. Fun money", value: it.item });
+    name.addEventListener("input", () => (it.item = name.value));
+    const side = el("select", { "aria-label": `Part ${i + 1} spent or saved` },
+      el("option", { value: "spending", selected: it.side === "spending" }, "Spent"),
+      el("option", { value: "saving", selected: it.side === "saving" }, "Saved"));
+    side.addEventListener("change", () => (it.side = side.value));
+    const amount = el("input", {
+      "aria-label": `Part ${i + 1} target`,
+      title: "A number, or a range such as 5-10",
+      placeholder: it.kind === "fixed" ? "e.g. 200" : "e.g. 10",
+      inputmode: "decimal",
+      value: it.max != null && it.max > it.value ? `${shown(it, it.value)}–${shown(it, it.max)}` : shown(it, it.value),
+    });
+    const unit = el("select", { "aria-label": `Part ${i + 1} unit` },
+      el("option", { value: "percent", selected: it.kind !== "fixed" }, "% of income"),
+      el("option", { value: "fixed", selected: it.kind === "fixed" }, "$ per month"));
+    const read = () => {
+      it.kind = unit.value;
+      const raw = amount.value.trim();
+      const parsed = raw === "" ? null : parseTarget(raw, it.kind);
+      amount.classList.toggle("invalid", raw !== "" && !parsed);
+      [it.value, it.max] = parsed ?? [null, null];
+      refresh();
+    };
+    amount.addEventListener("input", read);
+    unit.addEventListener("change", read);
+    const about = el("input", { "aria-label": `Part ${i + 1} note`, placeholder: "What goes here (optional)", value: it.about ?? "" });
+    about.addEventListener("input", () => (it.about = about.value));
+    return el(
+      "div",
+      { class: "edit-row" },
+      name,
+      side,
+      el("span", { class: "target" }, amount, unit),
+      about,
+      el("button", { class: "btn ghost small", "aria-label": `Remove part ${i + 1}`, onclick: () => (e.items.splice(i, 1), render()) }, "×"),
+    );
+  };
+  const name = el("input", { "aria-label": "Plan name", placeholder: "Plan name", value: e.name });
+  name.addEventListener("input", () => (e.name = name.value));
+  const desc = el("input", { "aria-label": "Plan description", placeholder: "A sentence about it (optional)", value: e.description ?? "" });
+  desc.addEventListener("input", () => (e.description = desc.value));
+  const save = async () => {
+    try {
+      const items = e.items.filter((it) => it.item.trim() !== "" || it.value != null);
+      const r = await nestegg.command("save_plan", {
+        ...(e.plan_id ? { plan_id: e.plan_id } : {}),
+        name: e.name,
+        description: e.description,
+        items,
+      });
+      editing = null;
+      nestegg.toast(`Saved ${r.name}`);
+    } catch (err) {
+      nestegg.toast(err.message, "error");
+    }
+  };
+  const card = el(
+    "div",
+    { class: "card stack" },
+    el("div", { class: "row" }, el("strong", {}, e.plan_id ? "Edit your plan" : "Make your own plan")),
+    el("div", { class: "plan-meta" }, name, desc),
+    el("div", { class: "stack", style: "gap:6px" }, e.items.map(rowFor)),
+    el("div", { class: "row" },
+      el("button", { class: "btn ghost small", onclick: () => (e.items.push(blankItem("spending")), render()) }, "+ Add a part"),
+      el("span", { class: "spacer" }), totalEl),
+    el("div", { class: "row" },
+      el("button", { class: "btn", onclick: save }, "Save plan"),
+      el("button", { class: "btn ghost", onclick: () => ((editing = null), render()) }, "Cancel")),
+  );
+  refresh();
+  return card;
 }
 
 /** After a plan is applied: move existing categories and accounts into its groups. */
@@ -367,7 +503,7 @@ async function render() {
   const byId = new Map(all.map((c) => [c.category_id, c]));
   for (const c of s.saving) if (c.kind) pending.delete(c.category_id);
   const noTargets = ![...s.categories, ...s.saving].some((c) => c.kind);
-  const plans = showPlans || (noTargets && !p.applied && p.plans.length) ? plansCard(p) : null;
+  const plans = editing || showPlans || (noTargets && !p.applied) ? plansCard(p) : null;
   if (s.categories.filter((c) => !c.uncategorized).length === 0) {
     app.replaceChildren(header(), plans ?? "", el("div", { class: "empty" }, "No spending categories yet. Add one from the Accounts page, or start from a plan."));
     return;
@@ -408,6 +544,8 @@ async function render() {
 let showUnused = false;
 // The plan chooser; it also shows by itself while nothing has a target.
 let showPlans = false;
+// A custom plan being made or changed: {plan_id, name, description, items}.
+let editing = null;
 // Saving accounts picked from "Add" that don't have a target yet.
 const pending = new Set();
 
