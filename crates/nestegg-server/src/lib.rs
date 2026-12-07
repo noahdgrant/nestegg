@@ -42,6 +42,7 @@ pub mod page_errors;
 pub mod plugins;
 pub mod screenshot;
 pub mod settings;
+pub mod setup;
 pub use guide::{GuidePaths, guide, write_agent_files};
 pub use layout::install_default as install_default_layout;
 
@@ -196,6 +197,12 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
         .route("/events", get(api_events))
         .route("/undo", post(api_undo))
         .route("/book/currency", post(api_book_currency))
+        .route("/setup/accounts", post(api_setup_accounts))
+        .route(
+            "/setup/gnucash",
+            // GnuCash books can be large; the default limit is 2 MB.
+            post(api_setup_gnucash).layer(axum::extract::DefaultBodyLimit::max(200 * 1024 * 1024)),
+        )
         .route("/plugins", get(api_plugins))
         .route("/plugins/{id}", post(api_plugin_set))
         .route("/plugin/{id}/query", post(api_query))
@@ -208,6 +215,7 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
     let app = Router::new()
         .route("/", get(shell))
         .route("/shell.js", get(|| async { js(assets::SHELL_JS) }))
+        .route("/setup.js", get(|| async { js(assets::SETUP_JS) }))
         .route("/kit/kit.js", get(|| async { js(assets::KIT_JS) }))
         .route("/kit/kit.css", get(|| async { css(assets::KIT_CSS) }))
         .route("/plugins/{id}/{*file}", get(plugin_file))
@@ -491,6 +499,7 @@ async fn api_state(State(s): State<AppState>) -> ApiResult {
             let book = json!({
                 "currency": book.currency().ok(),
                 "needs_currency": book.needs_currency().unwrap_or(false),
+                "needs_setup": setup::needs_setup(&book),
             });
             let off: Vec<Value> = h
                 .turned_off
@@ -564,6 +573,46 @@ async fn api_book_currency(State(s): State<AppState>, Json(b): Json<CurrencyBody
         .await
         .map_err(bad)?;
     s.notify("data");
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct SetupAccountsBody {
+    accounts: Vec<setup::NewAccount>,
+}
+
+async fn api_setup_accounts(
+    State(s): State<AppState>,
+    Json(b): Json<SetupAccountsBody>,
+) -> ApiResult {
+    let out = s
+        .host
+        .run(move |h| setup::create_accounts(h, b.accounts))
+        .await
+        .map_err(bad)?;
+    s.notify("data");
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct GnucashQuery {
+    #[serde(default)]
+    dry_run: bool,
+}
+
+async fn api_setup_gnucash(
+    State(s): State<AppState>,
+    Query(q): Query<GnucashQuery>,
+    body: axum::body::Bytes,
+) -> ApiResult {
+    let out = s
+        .host
+        .run(move |h| setup::import_gnucash(h, &body, q.dry_run))
+        .await
+        .map_err(bad)?;
+    if !q.dry_run {
+        s.notify("data");
+    }
     Ok(Json(out))
 }
 

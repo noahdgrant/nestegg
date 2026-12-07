@@ -146,6 +146,10 @@ else needs nothing besides the binary.
 nestegg serve          # http://127.0.0.1:7420/
 ```
 
+The first time, a welcome walks you through it: start fresh (your currency, then your bank accounts
+and spending categories from a starter list, then importing a first bank CSV), move from GnuCash
+(choose the file, see what it will bring over, import; one undo removes it), or look around first.
+
 The book lives at `~/.local/share/nestegg/book.sqlite` and plugins and layouts in `~/.config/nestegg`
 (override with `NESTEGG_BOOK` and `NESTEGG_CONFIG`), with backups in `~/.local/share/nestegg/backups`.
 Default plugins and the default layout are copied

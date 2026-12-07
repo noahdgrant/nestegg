@@ -19,19 +19,7 @@
     <div id="banner" class="banner" hidden></div>
     <main id="page"></main>
     <dialog id="setup" class="setup" aria-labelledby="setup-title">
-      <form method="dialog" id="setup-form">
-        <h2 id="setup-title">Welcome to Nestegg</h2>
-        <p>Which currency do you keep your books in? Totals, budgets and reports use it.
-          You can still have accounts in other currencies.</p>
-        <label>Book currency <select id="setup-currency" required></select></label>
-        <p class="muted">Moving from GnuCash? Close this and run <code>nestegg import-gnucash</code>
-          instead: it uses your GnuCash book's currency. This can only be changed until you
-          record your first transaction.</p>
-        <div class="setup-actions">
-          <button type="button" class="btn ghost" id="setup-later">Later</button>
-          <button type="submit" class="btn primary" id="setup-save">Use this currency</button>
-        </div>
-      </form>
+      <div id="setup-body"></div>
     </dialog>
     <dialog id="plugins-pane" class="pane" aria-labelledby="plugins-title">
       <div class="pane-body">
@@ -45,6 +33,7 @@
       </div>
     </dialog>
     <div id="toasts" aria-live="polite"></div>
+    <script src="/setup.js"></script>
     <script src="/shell.js"></script>
   </body>
 </html>
