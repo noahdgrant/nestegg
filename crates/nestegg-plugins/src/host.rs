@@ -186,7 +186,14 @@ impl Host {
             let mut columns: Vec<String> = Vec::new();
             for m in &self.plugins {
                 for c in m.manifest.uses.get(iface).into_iter().flatten() {
-                    if !columns.contains(c) {
+                    if c == "source" {
+                        self.problems.push(PluginProblem {
+                            plugin_id: m.manifest.id.clone(),
+                            message: format!(
+                                "uses '{iface}' with a column named source, which i_{iface} keeps for the id of the plugin that provided each row; rename the column"
+                            ),
+                        });
+                    } else if !columns.contains(c) {
                         columns.push(c.clone());
                     }
                 }
@@ -205,6 +212,7 @@ impl Host {
                 && let Some((_, view)) = providers.first()
             {
                 columns = book.columns_of(view)?;
+                columns.retain(|c| c != "source");
             }
 
             let mut selects = Vec::new();
@@ -261,8 +269,11 @@ impl Host {
         {
             return Err(Error::Plugin(format!("ui file '{ui}' not found")));
         }
-        if entry.is_none() && manifest.ui.is_none() {
-            return Err(Error::Plugin("plugin has neither main.js nor a ui".into()));
+        // A plugin can also be only data: views it shares with other plugins.
+        if entry.is_none() && manifest.ui.is_none() && manifest.views.is_empty() {
+            return Err(Error::Plugin(
+                "plugin has no main.js, ui or views, so it does nothing".into(),
+            ));
         }
         let js = match entry {
             Some(entry) => {

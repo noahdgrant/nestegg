@@ -50,6 +50,7 @@ function header() {
       el("button", { class: "btn ghost small", "aria-label": "Next month", onclick: () => ((month = shift(month, 1)), render()) }, "›"),
     ),
     el("div", { class: "spacer" }),
+    el("button", { class: "btn ghost small", "aria-expanded": String(showPlans), onclick: () => ((showPlans = !showPlans), render()) }, "Plans"),
     el("span", { class: "muted", style: "font-size:12px" }, "Changes apply to"),
     seg,
   );
@@ -273,11 +274,88 @@ function savingSection(s, byId) {
   ];
 }
 
+const pctText = (lo, hi) => (hi != null && hi > lo ? `${lo}–${hi}%` : `${lo}%`);
+
+/** Plans (plugins providing budget_plans) to start from. */
+function plansCard(p) {
+  if (p.plans.length === 0) {
+    return el("div", { class: "card" }, el("strong", {}, "No budget plans installed"),
+      el("p", { class: "muted", style: "margin:4px 0 0" }, "A plan is a plugin that sets up groups and targets for a way of budgeting. Ask your agent to write one, or turn one on from Plugins."));
+  }
+  return el(
+    "div",
+    { class: "card stack" },
+    el("div", { class: "row" }, el("strong", {}, "Start from a plan"), el("span", { class: "spacer" }),
+      el("button", { class: "btn ghost small", "aria-label": "Close plans", onclick: () => ((showPlans = false), render()) }, "×")),
+    el("p", { class: "muted", style: "margin:0" },
+      "A plan adds a group for each part of it, with its target. Nothing you have is renamed, moved or deleted, and Undo takes it all back."),
+    el("div", { class: "plans" }, p.plans.map((plan) => {
+      const inUse = p.applied?.plan_id === plan.plan_id;
+      return el(
+        "div",
+        { class: "plan" },
+        el("div", { class: "row" }, el("strong", {}, plan.name), inUse ? el("span", { class: "chip" }, "In use") : null),
+        el("p", { style: "margin:4px 0" }, plan.description),
+        el("ul", {}, plan.items.map((it) =>
+          el("li", {}, el("strong", {}, it.item), ` ${pctText(it.min_percent, it.max_percent)} `,
+            el("span", { class: "muted" }, it.side === "saving" ? "saved" : "spent"), el("br"), el("span", { class: "muted small" }, it.about)))),
+        el("p", { class: "muted small", style: "margin:4px 0 8px" }, plan.credit),
+        el("button", { class: `btn${inUse ? " ghost" : ""}`, onclick: async () => {
+          try {
+            const r = await nestegg.command("apply_plan", { plan_id: plan.plan_id });
+            showPlans = false;
+            nestegg.toast(r.created.length ? `Added ${r.created.join(", ")}` : `${plan.name} targets set`);
+          } catch (e) {
+            nestegg.toast(e.message, "error");
+          }
+        } }, inUse ? "Apply again" : "Use this plan"),
+      );
+    })),
+  );
+}
+
+/** After a plan is applied: move existing categories and accounts into its groups. */
+function sortingCard(s, p) {
+  const plan = p.applied;
+  if (!plan || plan.sorting !== "open") return null;
+  const groupIds = new Set(Object.values(plan.groups));
+  const all = [...s.categories, ...s.saving];
+  const groupsOf = (side) =>
+    Object.entries(plan.groups)
+      .map(([item, id]) => ({ item, id, row: all.find((c) => c.category_id === id) }))
+      .filter((g) => g.row && (g.row.account_kind === "expense") === (side === "spending"));
+  const loose = (list) => list.filter((c) => c.depth === 0 && !groupIds.has(c.category_id) && !c.uncategorized && c.used);
+  const sections = [
+    ["spending", "Spending categories", loose(s.categories)],
+    ["saving", "Accounts you save into (leave your everyday accounts where they are)", loose(s.saving)],
+  ].filter(([side, , list]) => list.length && groupsOf(side).length);
+  if (sections.length === 0) return null;
+  const pick = (c, side) => {
+    const sel = el(
+      "select",
+      { "aria-label": `Group for ${c.name}` },
+      el("option", { value: "" }, "Leave where it is"),
+      groupsOf(side).map((g) => el("option", { value: String(g.id) }, g.item)),
+    );
+    sel.addEventListener("change", () => sel.value && run("assign", { category_id: c.category_id, group_id: Number(sel.value) }));
+    return el("div", { class: "sort-row" }, el("span", {}, c.name), sel);
+  };
+  return el(
+    "div",
+    { class: "card stack" },
+    el("div", { class: "row" }, el("strong", {}, `Sort what you have into ${plan.name}`), el("span", { class: "spacer" }),
+      el("button", { class: "btn ghost small", onclick: () => run("dismiss_sorting", {}) }, "Done sorting")),
+    sections.map(([side, title, list]) =>
+      el("div", { class: "stack", style: "gap:4px" }, el("span", { class: "muted small" }, title), list.map((c) => pick(c, side)))),
+  );
+}
+
 async function render() {
   const app = document.getElementById("app");
   let s;
+  let p;
   try {
-    s = await nestegg.command("summary", { month });
+    [s, p] = await Promise.all([nestegg.command("summary", { month }), nestegg.command("plans", {})]);
   } catch (e) {
     app.replaceChildren(header(), el("div", { class: "empty" }, e.message));
     return;
@@ -288,8 +366,10 @@ async function render() {
   for (const c of all) c.name = labels.get(c.category_id);
   const byId = new Map(all.map((c) => [c.category_id, c]));
   for (const c of s.saving) if (c.kind) pending.delete(c.category_id);
+  const noTargets = ![...s.categories, ...s.saving].some((c) => c.kind);
+  const plans = showPlans || (noTargets && !p.applied && p.plans.length) ? plansCard(p) : null;
   if (s.categories.filter((c) => !c.uncategorized).length === 0) {
-    app.replaceChildren(header(), el("div", { class: "empty" }, "No spending categories yet. Add one from the Accounts page."));
+    app.replaceChildren(header(), plans ?? "", el("div", { class: "empty" }, "No spending categories yet. Add one from the Accounts page, or start from a plan."));
     return;
   }
   // Categories never spent from and without a target stay out of the way, and
@@ -300,6 +380,8 @@ async function render() {
   const shown = showUnused ? s.categories : s.categories.filter((c) => !isUnused(c));
   app.replaceChildren(
     header(),
+    plans ?? "",
+    sortingCard(s, p) ?? "",
     incomeCard(s),
     totals(s),
     el("h3", { style: "margin:8px 0 0" }, "Spending"),
@@ -324,6 +406,8 @@ async function render() {
 
 // Categories never spent from and without a target stay out of the way.
 let showUnused = false;
+// The plan chooser; it also shows by itself while nothing has a target.
+let showPlans = false;
 // Saving accounts picked from "Add" that don't have a target yet.
 const pending = new Set();
 

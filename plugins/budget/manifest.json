@@ -9,7 +9,10 @@
   ],
   "ui": "index.html",
   "permissions": {
-    "actions": []
+    "actions": [
+      "account.create",
+      "account.update"
+    ]
   },
   "views": {
     "amounts": "amounts.sql"
@@ -22,6 +25,24 @@
     "set_target": "{category_id, kind: \"percent\"|\"fixed\", value, max?, month?} -> category_id is a spending category, a group of them, or an asset or liability account (or group) to save into or pay down. percent: value is a % of the month's income base (12.5); fixed: value is cents. max makes it a range (value to max). A group and an account inside it can't both have targets. Without month it applies to every month; with month (\"2026-12\") only that month, where kind \"none\" removes the budget for that month.",
     "clear_target": "{category_id, month?} -> removes the every-month target, or that month's override.",
     "set_income": "{month?: \"2026-12\" | \"default\", base: \"last_month\"|\"this_month\"|\"planned\", planned_cents?} -> what percent targets are a percent of. Default \"default\" (every month without its own setting). Initially last_month.",
-    "clear_income": "{month} -> that month uses the default again."
+    "clear_income": "{month} -> that month uses the default again.",
+    "plans": "{} -> the budget plans installed (each a plugin providing budget_plans): plan_id, name, description, credit and items (item, side \"spending\"|\"saving\", min_percent, max_percent, about); plus applied: the plan in use and its groups (item -> account id), or null.",
+    "apply_plan": "{plan_id} -> for each item of the plan, use the top-level group of that name (an expense group for spending, an asset group for saving) or create it, and give it the plan's percent target. Nothing is renamed, moved or deleted. Returns the groups. Then move categories into the groups with assign.",
+    "assign": "{category_id, group_id} -> move a category or account into a group (same kind). A target it had is cleared, since the group's target now counts it.",
+    "dismiss_sorting": "{} -> stop offering to sort categories into the applied plan's groups on the Budget page."
+  },
+  "uses": {
+    "budget_plans": [
+      "plan_id",
+      "plan_name",
+      "description",
+      "credit",
+      "position",
+      "item",
+      "side",
+      "min_percent",
+      "max_percent",
+      "about"
+    ]
   }
 }
