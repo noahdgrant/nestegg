@@ -1059,6 +1059,129 @@ fn a_custom_plan_can_be_saved_changed_applied_and_deleted() {
 }
 
 #[test]
+fn a_budget_can_cover_only_some_accounts() {
+    let (_d, mut host, joint, food, gas, pay) = setup("budget-accounts");
+    let account = |host: &mut Host, name: &str, kind: &str| {
+        id(&act(
+            host,
+            json!({"action": "account.create", "name": name, "kind": kind}),
+        ))
+    };
+    let mine = account(&mut host, "My chequing", "asset");
+    let joint_savings = account(&mut host, "Joint savings", "asset");
+    let my_savings = account(&mut host, "My savings", "asset");
+    let txn = |host: &mut Host, from: i64, cents: i64, to: i64| {
+        act(
+            host,
+            json!({"action": "transaction.create", "date": "2026-12-10", "payee": "x", "account_id": from, "amount_cents": cents, "category_id": to}),
+        );
+    };
+    txn(&mut host, joint, 400_000, pay);
+    txn(&mut host, mine, 100_000, pay);
+    txn(&mut host, joint, -30_000, food);
+    txn(&mut host, mine, -5_000, gas);
+    txn(&mut host, joint, -50_000, joint_savings);
+    txn(&mut host, mine, -20_000, my_savings);
+    // Money from my account into the joint one isn't joint income.
+    txn(&mut host, mine, -10_000, joint);
+
+    let budget = |host: &mut Host, cmd: &str, args: Value| -> Result<Value, String> {
+        let out = host
+            .command(Ctx::user(), "budget", cmd, args)
+            .map_err(|e| e.to_string())?;
+        assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+        Ok(out.result)
+    };
+    budget(&mut host, "set_income", json!({"base": "this_month"})).unwrap();
+    budget(
+        &mut host,
+        "set_target",
+        json!({"category_id": food, "kind": "percent", "value": 10}),
+    )
+    .unwrap();
+    let a = budget(&mut host, "accounts", json!({})).unwrap();
+    assert_eq!(a["chosen"], false);
+    assert!(
+        a["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|x| x["covered"] == true)
+    );
+
+    let s = budget(&mut host, "summary", json!({"month": "2026-12"})).unwrap();
+    assert_eq!(s["income_actual_cents"], 500_000);
+    assert_eq!(s["spent_cents"], 35_000);
+
+    let err = budget(&mut host, "set_accounts", json!({"account_ids": [pay]})).unwrap_err();
+    assert!(err.contains("an income account"), "{err}");
+    let err = budget(&mut host, "set_accounts", json!({"account_ids": []})).unwrap_err();
+    assert!(err.contains("at least one"), "{err}");
+
+    let a = budget(
+        &mut host,
+        "set_accounts",
+        json!({"account_ids": [joint, joint_savings]}),
+    )
+    .unwrap();
+    assert_eq!(a["chosen"], true);
+    let covered: Vec<i64> = a["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["covered"] == true)
+        .map(|x| x["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(covered.len(), 2);
+
+    let s = budget(&mut host, "summary", json!({"month": "2026-12"})).unwrap();
+    assert_eq!(s["income_actual_cents"], 400_000);
+    assert_eq!(s["base_cents"], 400_000);
+    assert_eq!(s["spent_cents"], 30_000);
+    let food_row = s["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["category_id"] == food)
+        .unwrap()
+        .clone();
+    assert_eq!(food_row["amount_cents"], 40_000);
+    let saving: Vec<&str> = s["saving"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert!(saving.contains(&"Joint savings"), "{saving:?}");
+    assert!(!saving.contains(&"My savings"), "{saving:?}");
+    assert!(!saving.contains(&"My chequing"), "{saving:?}");
+
+    // Other plugins see which accounts are covered.
+    let rows = host
+        .book()
+        .query("SELECT account_id FROM i_budget_accounts WHERE chosen = 1 ORDER BY account_id")
+        .unwrap()
+        .rows;
+    assert_eq!(rows.len(), 2);
+
+    // A plan's saving groups join the covered accounts.
+    let applied = budget(
+        &mut host,
+        "apply_plan",
+        json!({"plan_id": "pay-yourself-first"}),
+    )
+    .unwrap();
+    let group = applied["groups"]["Long-term savings"].as_i64().unwrap();
+    let a = budget(&mut host, "accounts", json!({})).unwrap();
+    assert!(a["ids"].as_array().unwrap().contains(&json!(group)));
+
+    let a = budget(&mut host, "set_accounts", json!({"account_ids": null})).unwrap();
+    assert_eq!(a["chosen"], false);
+    let s = budget(&mut host, "summary", json!({"month": "2026-12"})).unwrap();
+    assert_eq!(s["spent_cents"], 35_000);
+}
+
+#[test]
 fn a_transfer_imported_from_both_accounts_becomes_one() {
     let (_d, mut host, chq, _food, _gas, _pay) = setup("transfers");
     let visa = id(&act(

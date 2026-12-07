@@ -96,6 +96,14 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
                 include_str!("../../../plugins/budget/amounts.sql"),
             ),
             (
+                "accounts.sql",
+                include_str!("../../../plugins/budget/accounts.sql"),
+            ),
+            (
+                "postings.sql",
+                include_str!("../../../plugins/budget/postings.sql"),
+            ),
+            (
                 "index.html",
                 include_str!("../../../plugins/budget/index.html"),
             ),

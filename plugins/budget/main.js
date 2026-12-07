@@ -134,10 +134,10 @@ plugin.commands.summary = ({ month }) => {
         UNION ALL SELECT sub.top, a.id FROM v_accounts a JOIN sub ON a.parent_id = sub.id
       ),
       flow AS (
-        SELECT account_id, SUM(value_cents) AS cents FROM v_postings
+        SELECT account_id, SUM(value_cents) AS cents FROM budget_postings
         WHERE substr(date, 1, 7) = '${month}' GROUP BY account_id
       ),
-      used AS (SELECT DISTINCT account_id FROM v_postings)
+      used AS (SELECT DISTINCT account_id FROM budget_postings)
     SELECT a.id AS category_id, a.name, a.path, a.kind AS account_kind, a.parent_id, a.system_key,
            b.kind, b.value, b.max, b.amount_cents, b.max_cents,
            COALESCE((SELECT cents FROM flow WHERE account_id = a.id), 0) AS own_cents,
@@ -147,7 +147,8 @@ plugin.commands.summary = ({ month }) => {
            EXISTS (SELECT 1 FROM sub JOIN used u ON u.account_id = sub.id WHERE sub.top = a.id) AS used
     FROM v_accounts a
     LEFT JOIN budget_amounts b ON b.category_id = a.id AND b.month = '${month}'
-    WHERE a.kind IN ('expense', 'asset', 'liability') AND a.archived = 0
+    WHERE a.archived = 0
+      AND (a.kind = 'expense' OR a.id IN (SELECT account_id FROM budget_accounts))
     ORDER BY a.system_key IS NOT NULL, a.path`);
   const income = income_settings(month);
   const actual = incomeIn(month);
@@ -233,7 +234,7 @@ function income_settings(month) {
 
 function incomeIn(month) {
   const [r] = nestegg.query(`
-    SELECT COALESCE(-SUM(value_cents), 0) AS cents FROM v_postings
+    SELECT COALESCE(-SUM(value_cents), 0) AS cents FROM budget_postings
     WHERE account_kind = 'income' AND substr(date, 1, 7) = '${checkMonth(month)}'`);
   return r.cents;
 }
@@ -353,9 +354,53 @@ plugin.commands.apply_plan = ({ plan_id }) => {
     nestegg.db.put("targets", String(id), target(it.kind, it.value, it.max));
     groups[it.item] = id;
   }
+  // A budget limited to some accounts also covers the plan's saving groups,
+  // so what's moved into them counts.
+  const scope = nestegg.db.get("settings", "accounts");
+  if (scope) {
+    const ids = new Set(scope.ids);
+    for (const it of items) if (it.side === "saving") ids.add(groups[it.item]);
+    nestegg.db.put("settings", "accounts", { ids: [...ids] });
+  }
   const applied = { plan_id, name: plan.name, groups, sorting: "open" };
   nestegg.db.put("settings", "plan", applied);
   return { ...applied, created };
+};
+
+// ---- which accounts the budget covers
+
+plugin.commands.accounts = () => {
+  const scope = nestegg.db.get("settings", "accounts");
+  const all = nestegg.query(
+    `SELECT id, name, path, kind, parent_id FROM v_accounts WHERE kind IN ('asset', 'liability') AND archived = 0 ORDER BY kind, path`,
+  );
+  const covered = new Set(nestegg.query(`SELECT account_id FROM budget_accounts`).map((r) => r.account_id));
+  return {
+    chosen: !!scope,
+    ids: scope?.ids ?? [],
+    accounts: all.map((a) => ({ ...a, parent_id: a.parent_id ?? null, covered: covered.has(a.id) })),
+  };
+};
+
+plugin.commands.set_accounts = ({ account_ids }) => {
+  if (account_ids === null || account_ids === undefined) {
+    if (nestegg.db.get("settings", "accounts")) nestegg.db.delete("settings", "accounts");
+    return plugin.commands.accounts();
+  }
+  if (!Array.isArray(account_ids) || account_ids.length === 0) {
+    throw new Error("pick at least one account, or pass null to cover every account");
+  }
+  const ids = [...new Set(account_ids.map(Number))];
+  for (const id of ids) {
+    if (!Number.isInteger(id)) throw new Error(`not an account id: ${id}`);
+    const [a] = nestegg.query(`SELECT name, kind FROM v_accounts WHERE id = ${id}`);
+    if (!a) throw new Error(`no account ${id}`);
+    if (a.kind !== "asset" && a.kind !== "liability") {
+      throw new Error(`${a.name} is ${a.kind === "income" ? "an income" : `an ${a.kind}`} account; a budget covers bank, card and savings accounts`);
+    }
+  }
+  nestegg.db.put("settings", "accounts", { ids });
+  return plugin.commands.accounts();
 };
 
 plugin.commands.assign = ({ category_id, group_id }) => {

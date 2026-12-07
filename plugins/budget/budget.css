@@ -43,3 +43,7 @@ input.invalid { border-color: var(--negative); }
 }
 .small { font-size: 12px; }
 .sort-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; max-width: 480px; }
+.covers { gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px 16px; }
+.check { display: flex; flex-direction: row; justify-content: flex-start; gap: 8px; align-items: center; text-align: left; cursor: pointer; font-size: 14px; }
+.check input { width: auto; margin: 0; flex: none; }
