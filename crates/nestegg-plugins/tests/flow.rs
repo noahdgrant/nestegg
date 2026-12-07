@@ -1335,6 +1335,55 @@ fn transfers_across_the_budgets_edge_count_as_chosen() {
 }
 
 #[test]
+fn value_changes_and_opening_balances_are_not_saving() {
+    let (_d, mut host, chq, _food, _gas, pay) = setup("budget-equity");
+    let account = |host: &mut Host, name: &str, kind: &str| {
+        id(&act(
+            host,
+            json!({"action": "account.create", "name": name, "kind": kind}),
+        ))
+    };
+    let tfsa = account(&mut host, "TFSA", "asset");
+    let changes = account(&mut host, "Investment value changes", "equity");
+    let txn = |host: &mut Host, from: i64, cents: i64, to: i64| {
+        act(
+            host,
+            json!({"action": "transaction.create", "date": "2026-12-10", "payee": "x", "account_id": from, "amount_cents": cents, "category_id": to}),
+        );
+    };
+    txn(&mut host, chq, 400_000, pay);
+    txn(&mut host, chq, -50_000, tfsa);
+    txn(&mut host, tfsa, 3_000_000, changes);
+    let out = host
+        .command(
+            Ctx::user(),
+            "budget",
+            "set_target",
+            json!({"category_id": tfsa, "kind": "fixed", "value": 50_000}),
+        )
+        .unwrap();
+    assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+    let s = host
+        .command(
+            Ctx::user(),
+            "budget",
+            "summary",
+            json!({"month": "2026-12"}),
+        )
+        .unwrap()
+        .result;
+    let row = s["saving"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["category_id"] == tfsa)
+        .unwrap()
+        .clone();
+    assert_eq!(row["saved_cents"], 50_000);
+    assert_eq!(s["saved_cents"], 50_000);
+}
+
+#[test]
 fn a_transfer_imported_from_both_accounts_becomes_one() {
     let (_d, mut host, chq, _food, _gas, _pay) = setup("transfers");
     let visa = id(&act(

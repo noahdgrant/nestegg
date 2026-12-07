@@ -134,10 +134,16 @@ plugin.commands.summary = ({ month }) => {
         UNION ALL SELECT sub.top, a.id FROM v_accounts a JOIN sub ON a.parent_id = sub.id
       ),
       -- budget_postings is a deep view; read it once.
-      bp AS MATERIALIZED (SELECT account_id, substr(date, 1, 7) AS month, value_cents FROM budget_postings),
+      bp AS MATERIALIZED (
+        SELECT transaction_id, account_id, account_kind, substr(date, 1, 7) AS month, value_cents FROM budget_postings
+      ),
+      -- Opening balances and changes in an investment's value go against an
+      -- equity account; they aren't money spent or saved.
+      eq AS MATERIALIZED (SELECT DISTINCT transaction_id FROM v_postings WHERE account_kind = 'equity'),
       flow AS (
         SELECT account_id, SUM(value_cents) AS cents FROM bp
-        WHERE month = '${month}' GROUP BY account_id
+        WHERE month = '${month}' AND transaction_id NOT IN (SELECT transaction_id FROM eq)
+        GROUP BY account_id
       ),
       used AS MATERIALIZED (SELECT DISTINCT account_id FROM bp)
     SELECT a.id AS category_id, a.name, a.path, a.kind AS account_kind, a.parent_id, a.system_key,
