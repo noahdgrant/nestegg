@@ -22,7 +22,7 @@ const monthLabel = (m, withYear) => {
   return new Date(y, mo - 1, 1).toLocaleDateString(undefined, withYear ? { month: "short", year: "numeric" } : { month: "short" });
 };
 const shortMoney = (cents) => {
-  const d = cents / 100;
+  const d = nestegg.units(cents);
   if (Math.abs(d) >= 1000) return `$${(d / 1000).toFixed(d % 1000 === 0 ? 0 : 1)}k`;
   return `$${Math.round(d)}`;
 };

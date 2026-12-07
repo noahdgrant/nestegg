@@ -310,3 +310,126 @@ fn a_book_with_transactions_doesnt_ask() {
     );
     assert!(!b.needs_currency().unwrap());
 }
+
+#[test]
+fn currencies_without_cents_count_in_their_smallest_unit() {
+    let (mut b, chq, _, food, _) = setup();
+    let yen = account(&mut b, "Japan trip", "asset", Some("JPY"));
+    let dinar = account(&mut b, "Kuwait", "asset", Some("KWD"));
+    let decimals = |b: &Book, id: i64| {
+        row(
+            b,
+            &format!("SELECT decimals FROM v_accounts WHERE id = {id}"),
+        )["decimals"]
+            .clone()
+    };
+    assert_eq!(decimals(&b, chq), 2);
+    assert_eq!(decimals(&b, yen), 0);
+    assert_eq!(decimals(&b, dinar), 3);
+    assert_eq!(row(&b, "SELECT decimals, unit FROM v_book")["unit"], 100);
+
+    // 1000.00 CAD bought 109,890 yen: amounts are yen, not hundredths of one.
+    let t = act(
+        &mut b,
+        json!({"action": "transaction.create", "date": "2026-11-01", "payee": "Exchange",
+        "account_id": chq, "amount_cents": -100000, "category_id": yen, "category_amount_cents": 109890}),
+    );
+    assert_eq!(
+        values(&b, t["id"].as_i64().unwrap()),
+        [(-100000, -100000), (109890, 100000)]
+    );
+    // Rates are per whole unit: 1 JPY = 0.0091 CAD.
+    let rate = row(&b, "SELECT rate FROM v_rates WHERE currency = 'JPY'")["rate"]
+        .as_f64()
+        .unwrap();
+    assert!((rate - 0.0091).abs() < 1e-6, "{rate}");
+    // Ramen for 1,500 yen is 13.65 CAD of groceries.
+    let t = act(
+        &mut b,
+        json!({"action": "transaction.create", "date": "2026-11-03", "payee": "Ramen",
+        "account_id": yen, "amount_cents": -1500, "category_id": food}),
+    );
+    assert_eq!(
+        values(&b, t["id"].as_i64().unwrap()),
+        [(-1500, -1365), (1365, 1365)]
+    );
+    assert_eq!(
+        row(
+            &b,
+            &format!("SELECT balance_cents, book_cents FROM v_balances WHERE account_id = {yen}")
+        )["book_cents"],
+        98635
+    );
+
+    // 1 KWD = 4.5 CAD; 2.500 KWD (2500 fils) is 11.25 CAD.
+    act(
+        &mut b,
+        json!({"action": "price.set", "date": "2026-11-01", "currency": "KWD", "rate": 4.5}),
+    );
+    let t = act(
+        &mut b,
+        json!({"action": "transaction.create", "date": "2026-11-03", "payee": "Lunch",
+        "account_id": dinar, "amount_cents": -2500, "category_id": food}),
+    );
+    assert_eq!(
+        values(&b, t["id"].as_i64().unwrap()),
+        [(-2500, -1125), (1125, 1125)]
+    );
+}
+
+#[test]
+fn a_book_from_before_currencies_had_decimals_is_rescaled_once() {
+    let dir = std::env::temp_dir().join(format!("nestegg-decimals-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("book.sqlite");
+    let (yen, usd) = {
+        let mut b = Book::open(&path).unwrap();
+        act(
+            &mut b,
+            json!({"action": "book.set_currency", "currency": "CAD"}),
+        );
+        let chq = account(&mut b, "Chequing", "asset", None);
+        let yen = account(&mut b, "Yen", "asset", Some("JPY"));
+        let usd = account(&mut b, "US", "asset", Some("USD"));
+        for (to, cad, got) in [(yen, -100000, 109890), (usd, -14000, 10000)] {
+            act(
+                &mut b,
+                json!({"action": "transaction.create", "date": "2026-11-01", "payee": "Exchange",
+                "account_id": chq, "amount_cents": cad, "category_id": to, "category_amount_cents": got}),
+            );
+        }
+        (yen, usd)
+    };
+    // Store it the way schema V6 did: yen in hundredths.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "UPDATE postings SET amount_cents = amount_cents * 100 WHERE account_id = {yen};
+         DROP VIEW v_balances; DROP VIEW v_rates; DROP VIEW v_accounts; DROP VIEW v_book;
+         DROP VIEW v_currencies; DROP TABLE currencies;
+         CREATE VIEW v_book AS SELECT 'CAD' AS currency;
+         CREATE VIEW v_accounts AS SELECT 1 AS id;
+         CREATE VIEW v_rates AS SELECT 1 AS rate;
+         CREATE VIEW v_balances AS SELECT 1 AS account_id;
+         PRAGMA user_version = 6;"
+    ))
+    .unwrap();
+    drop(conn);
+
+    for _ in 0..2 {
+        let b = Book::open(&path).unwrap();
+        let bal = |id: i64| {
+            row(
+                &b,
+                &format!(
+                    "SELECT balance_cents, book_cents FROM v_balances WHERE account_id = {id}"
+                ),
+            )
+        };
+        assert_eq!(bal(yen)["balance_cents"], 109890);
+        assert_eq!(bal(yen)["book_cents"], 100000);
+        assert_eq!(bal(usd)["balance_cents"], 10000);
+        assert_eq!(bal(usd)["book_cents"], 14000);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

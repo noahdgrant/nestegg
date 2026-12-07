@@ -681,7 +681,7 @@ fn exec(
                     postings[i].value_cents = None;
                 } else {
                     let rate = rate_for(conn, &category.currency, before.date)?;
-                    postings[i].amount_cents = (value as f64 / rate).round() as i64;
+                    postings[i].amount_cents = rate.amount_for(value);
                     postings[i].value_cents = Some(value);
                 }
             }
@@ -1060,7 +1060,7 @@ fn import_rows(
         // A row in another currency is worth its amount at that day's rate.
         let value = if foreign {
             let rate = rate_for(conn, &account.currency, row.date)?;
-            Some((row.amount_cents as f64 * rate).round() as i64)
+            Some(rate.value_of(row.amount_cents))
         } else {
             None
         };
@@ -1194,9 +1194,9 @@ fn resolve_postings(conn: &Connection, input: &TxnInput) -> Result<Vec<Posting>>
                     };
                     let rate = rate_for(conn, foreign, input.date)?;
                     if account.currency == book {
-                        (cents as f64 / rate).round() as i64
+                        rate.amount_for(cents)
                     } else {
-                        (cents as f64 * rate).round() as i64
+                        rate.value_of(cents)
                     }
                 }
                 None => -amount_cents,
@@ -1264,8 +1264,7 @@ fn resolve_postings(conn: &Connection, input: &TxnInput) -> Result<Vec<Posting>>
         _ => {
             for (i, a) in &missing {
                 let rate = rate_for(conn, &a.currency, input.date)?;
-                postings[*i].value_cents =
-                    Some((postings[*i].amount_cents as f64 * rate).round() as i64);
+                postings[*i].value_cents = Some(rate.value_of(postings[*i].amount_cents));
             }
             // Rounding each value can leave a cent or two over; the largest
             // converted posting absorbs it.
@@ -1309,14 +1308,41 @@ fn check_value(a: &Account, amount: i64, value: i64) -> Result<()> {
     Ok(())
 }
 
-/// Book-currency units per unit of `currency`, from the rate nearest `date`
-/// (on or before it preferred).
-fn rate_for(conn: &Connection, currency: &str, date: NaiveDate) -> Result<f64> {
+/// An exchange rate in whole units (1 USD = 1.35 CAD), and how the two
+/// currencies' smallest units compare.
+struct Rate {
+    rate: f64,
+    book_unit: f64,
+    unit: f64,
+}
+
+impl Rate {
+    /// Smallest units of the book's currency that `amount` is worth.
+    fn value_of(&self, amount: i64) -> i64 {
+        (amount as f64 * self.rate * self.book_unit / self.unit).round() as i64
+    }
+
+    /// Smallest units of the other currency that `value` is worth.
+    fn amount_for(&self, value: i64) -> i64 {
+        (value as f64 / self.rate * self.unit / self.book_unit).round() as i64
+    }
+}
+
+/// The rate for `currency` nearest `date` (on or before it preferred).
+fn rate_for(conn: &Connection, currency: &str, date: NaiveDate) -> Result<Rate> {
     conn.query_row(
-        "SELECT rate FROM v_rates WHERE currency = ?1
-         ORDER BY date > ?2, abs(julianday(date) - julianday(?2)), date DESC LIMIT 1",
+        "SELECT r.rate, (SELECT unit FROM v_book), COALESCE(c.unit, 100)
+         FROM v_rates r LEFT JOIN currencies c ON c.code = r.currency
+         WHERE r.currency = ?1
+         ORDER BY r.date > ?2, abs(julianday(r.date) - julianday(?2)), r.date DESC LIMIT 1",
         params![currency, date.to_string()],
-        |r| r.get(0),
+        |r| {
+            Ok(Rate {
+                rate: r.get(0)?,
+                book_unit: r.get::<_, i64>(1)? as f64,
+                unit: r.get::<_, i64>(2)? as f64,
+            })
+        },
     )
     .optional()?
     .ok_or_else(|| {

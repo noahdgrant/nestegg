@@ -6,7 +6,7 @@ const { el, moneyText } = nestegg;
 let editing = null; // goal_id being edited, "new" for a new goal, or null
 
 const dateText = (d) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
-const centsText = (c) => (c / 100).toFixed(2);
+const centsText = (c) => nestegg.amountText(c);
 
 async function run(command, args, done) {
   try {

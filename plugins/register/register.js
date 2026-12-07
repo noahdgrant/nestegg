@@ -38,7 +38,7 @@ async function render() {
     return;
   }
   const accounts = await nestegg.query(
-    "SELECT id, name, kind, system_key, path FROM v_accounts WHERE archived = 0 ORDER BY path",
+    "SELECT id, name, kind, system_key, path, currency FROM v_accounts WHERE archived = 0 ORDER BY path",
   );
   const txns = await nestegg.query(
     `SELECT transaction_id, date, payee, memo, amount_cents, category_id, category_name
@@ -166,7 +166,8 @@ function entryRow(accounts, accountId) {
   const category = el("select", { "aria-label": "Category" }, categoryOptions(accounts, accountId, unc?.id));
   const amount = el("input", { placeholder: "-12.34", size: 9, "aria-label": "Amount", inputmode: "decimal" });
   const add = async () => {
-    const cents = nestegg.parseMoney(amount.value);
+    const currency = accounts.find((a) => a.id === accountId)?.currency;
+    const cents = nestegg.parseMoney(amount.value, currency);
     if (cents === null || cents === 0) {
       nestegg.toast("Enter an amount, negative for money out", "error");
       amount.focus();

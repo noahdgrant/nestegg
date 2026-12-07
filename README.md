@@ -139,7 +139,7 @@ cargo run -q -- balances
 cargo run -q -- undo
 ```
 
-Amounts are integer cents. In simple form the amount is from the account's side: negative is money out.
+Amounts are whole numbers of the currency's smallest unit: cents for most, yen for JPY (columns are still named `_cents`). In simple form the amount is from the account's side: negative is money out.
 See [plugins/generic-csv/main.js](plugins/generic-csv/main.js) for every mapping option (debit/credit columns,
 date formats, credit cards that show purchases as positive, and so on).
 

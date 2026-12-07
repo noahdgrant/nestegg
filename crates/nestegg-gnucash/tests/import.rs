@@ -316,7 +316,10 @@ fn dry_run_saves_nothing_and_a_used_account_or_book_we_cant_represent_stops_it()
     )
     .unwrap_err()
     .to_string();
-    assert!(err.contains("not a whole number of cents"), "{err}");
+    assert!(
+        err.contains("not a whole number of the currency's smallest unit"),
+        "{err}"
+    );
 
     // Only into a new book.
     let g = read_file(book_xml("").as_bytes()).unwrap();
@@ -438,6 +441,18 @@ fn hledger() -> Option<std::path::PathBuf> {
 fn a_ledger_export_loads_in_hledger_with_the_same_balances() {
     let extra = [
         account("usint", "US Interest", "INCOME", Some("inc"), "USD", ""),
+        account("jpy", "Japan", "BANK", Some("assets"), "JPY", ""),
+        // Yen have no smaller unit: 109,890 of them for 1000.00 CAD.
+        txn(
+            "2026-11-08",
+            "To Japan",
+            "CAD",
+            "",
+            &[
+                ("jpy", "100000/100|109890/1", 'n'),
+                ("chq", "-100000/100", 'n'),
+            ],
+        ),
         txn(
             "2026-11-07",
             "To US savings",
@@ -471,6 +486,12 @@ fn a_ledger_export_loads_in_hledger_with_the_same_balances() {
     );
     assert!(
         journal.contains("Assets:US Savings  1000.00 USD @@ 1400.00 CAD"),
+        "{journal}"
+    );
+
+    assert!(journal.contains("commodity 1000. JPY"), "{journal}");
+    assert!(
+        journal.contains("Assets:Japan  109890 JPY @@ 1000.00 CAD"),
         "{journal}"
     );
 
@@ -527,7 +548,8 @@ fn a_ledger_export_loads_in_hledger_with_the_same_balances() {
             .split(',')
             .map(|c| c.trim_matches('"').to_string())
             .collect();
-        let cents = (cols[2].parse::<f64>().unwrap() * 100.0).round() as i64;
+        let unit = if cols[1] == "JPY" { 1.0 } else { 100.0 };
+        let cents = (cols[2].parse::<f64>().unwrap() * unit).round() as i64;
         if cents != 0 {
             theirs.insert((cols[0].clone(), cols[1].clone()), cents);
         }

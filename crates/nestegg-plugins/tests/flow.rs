@@ -2022,3 +2022,45 @@ fn a_new_install_starts_at_its_data_version_without_migrating() {
     assert!(host.problems.is_empty(), "{:?}", host.problems);
     assert_eq!(notes(&mut host, "meta", json!({})), json!(3));
 }
+
+#[test]
+fn a_csv_for_a_yen_account_is_read_in_whole_yen() {
+    let (_d, mut host, _, _, _, _) = setup("csv-yen");
+    let yen = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Japan", "kind": "asset", "currency": "JPY"}),
+    ));
+    act(
+        &mut host,
+        json!({"action": "price.set", "date": "2026-11-01", "currency": "JPY", "rate": 0.0091}),
+    );
+    let csv = "Date,Description,Amount\n2026-11-02,RAMEN,-1500\n2026-11-03,ATM,\"20,000\"\n";
+    let out = host
+        .import_file(
+            Ctx::user(),
+            yen,
+            "generic-csv",
+            "jp.csv",
+            csv,
+            json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}}),
+        )
+        .unwrap();
+    assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+    let rows = host
+        .book()
+        .query(&format!(
+            "SELECT amount_cents, value_cents FROM v_postings WHERE account_id = {yen} ORDER BY date"
+        ))
+        .unwrap()
+        .rows;
+    let got: Vec<(i64, i64)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["amount_cents"].as_i64().unwrap(),
+                r["value_cents"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(got, [(-1500, -1365), (20000, 18200)]);
+}
