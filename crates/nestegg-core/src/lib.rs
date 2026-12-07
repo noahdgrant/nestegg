@@ -5,6 +5,7 @@
 //! Reads go through [`Book::query`] over the stable `v_*` views.
 
 mod actions;
+pub mod backup;
 mod book;
 mod error;
 mod model;

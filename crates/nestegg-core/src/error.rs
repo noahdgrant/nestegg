@@ -19,6 +19,9 @@ pub enum Error {
     #[error("query is not read-only; use an action to change data")]
     NotReadOnly,
 
+    #[error("{0}")]
+    Io(String),
+
     #[error("nothing to undo")]
     NothingToUndo,
 }

@@ -11,6 +11,7 @@
 //!   with their plugin id, and the host checks that plugin's permissions.
 
 mod assets;
+pub mod backups;
 mod layout;
 
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use nestegg_core::{Action, Book, Ctx, UndoTarget};
+use nestegg_core::{Action, Ctx, UndoTarget};
 use nestegg_plugins::Host;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -164,9 +165,16 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
     let host = {
         // The CLI or an agent changed the book: tell open pages to refresh.
         let events = events.clone();
-        start_host(cfg.book.clone(), plugins_dir.clone(), off, move || {
-            let _ = events.send(json!({ "type": "data" }).to_string());
-        })?
+        let config_dir = cfg.config_dir.clone();
+        start_host(
+            cfg.book.clone(),
+            config_dir,
+            plugins_dir.clone(),
+            off,
+            move || {
+                let _ = events.send(json!({ "type": "data" }).to_string());
+            },
+        )?
     };
     let mut token_bytes = [0u8; 24];
     getrandom::fill(&mut token_bytes).map_err(|e| anyhow::anyhow!("random token: {e}"))?;
@@ -219,6 +227,7 @@ const EXTERNAL_POLL: Duration = Duration::from_secs(1);
 
 fn start_host(
     book_path: PathBuf,
+    config_dir: PathBuf,
     plugins_dir: PathBuf,
     off: std::collections::BTreeSet<String>,
     on_external_change: impl Fn() + Send + 'static,
@@ -228,8 +237,8 @@ fn start_host(
     std::thread::Builder::new()
         .name("nestegg-host".into())
         .spawn(move || {
-            let host = Book::open(&book_path)
-                .map_err(|e| format!("opening book {}: {e}", book_path.display()))
+            let host = backups::open_book(&book_path, &config_dir, backups::When::Starting)
+                .map_err(|e| format!("{e:#}"))
                 .and_then(|book| Host::load(book, &plugins_dir, &off).map_err(|e| e.to_string()));
             let mut host = match host {
                 Ok(h) => {

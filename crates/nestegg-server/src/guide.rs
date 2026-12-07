@@ -27,9 +27,11 @@ pub fn guide(host: &Host, paths: &GuidePaths) -> String {
 fn paths_section(p: &GuidePaths) -> String {
     format!(
         "- Book: `{}` (`--book` or `NESTEGG_BOOK`)\n\
+         - Backups: `{}`\n\
          - Config folder: `{}` (`--config` or `NESTEGG_CONFIG`), holding `plugins/` and `layouts/`\n\
          - App: http://127.0.0.1:{}/ while `nestegg serve` runs",
         p.book.display(),
+        nestegg_core::backup::dir_for(p.book).display(),
         p.config_dir.display(),
         p.port
     )
