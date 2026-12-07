@@ -32,6 +32,9 @@ Working today (milestones 1 to 6):
   schema upgrade, keeping the newest 10 (`backups_kept` in `settings.json`; 0 turns them off).
   `nestegg backup [path]`, `nestegg backups` and `nestegg restore <file>`; a restore checks the
   file and backs up the current book first.
+- Export: `nestegg export --format csv` (one row per posting) or `--format ledger` (a journal
+  hledger and ledger-cli read, with account types, exchange rates and other currencies; CI checks
+  hledger loads it with the same balances).
 - CSV import with duplicate detection (bank id when present, otherwise date + amount + payee +
   position among identical rows in the file).
 - Plugins in `~/.config/nestegg/plugins`, each in its own QuickJS sandbox with a 64 MB memory limit and a

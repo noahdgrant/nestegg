@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use nestegg_core::{Action, Book, Ctx, UndoTarget, backup};
+use nestegg_core::{Action, Book, Ctx, UndoTarget, backup, export};
 use nestegg_plugins::Host;
 use serde_json::{Value, json};
 
@@ -185,11 +185,27 @@ enum Command {
     /// current book is backed up before it is replaced, so a restore can be
     /// undone by restoring that copy. Quit the app first.
     Restore { file: PathBuf },
+    /// Write the whole book out, so it's never locked in: `csv` has one row
+    /// per posting; `ledger` is a journal hledger and ledger-cli read, with
+    /// account types, exchange rates and other currencies.
+    Export {
+        #[arg(long, value_enum)]
+        format: ExportFormat,
+        /// Write to this file instead of stdout.
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+    },
     /// Show recent changes, newest first.
     Log {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ExportFormat {
+    Csv,
+    Ledger,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -591,6 +607,20 @@ fn main() -> Result<()> {
             let safety = backup::restore(&book, file, &backup::dir_for(&book))
                 .with_context(|| format!("restoring {}", file.display()))?;
             print(&json!({ "restored": file, "previous_book_saved_to": safety }))
+        }
+        Command::Export { format, output } => {
+            let book = cli.open_book()?;
+            let mut buf = Vec::new();
+            match format {
+                ExportFormat::Csv => export::csv(&book, &mut buf)?,
+                ExportFormat::Ledger => export::ledger(&book, &mut buf)?,
+            }
+            match output {
+                Some(path) => std::fs::write(path, &buf)
+                    .with_context(|| format!("writing {}", path.display()))?,
+                None => std::io::Write::write_all(&mut std::io::stdout(), &buf)?,
+            }
+            Ok(())
         }
     }
 }
