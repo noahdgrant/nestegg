@@ -1641,3 +1641,96 @@ fn a_turned_off_plugin_is_listed_but_doesnt_run() {
             .is_ok()
     );
 }
+
+/// SQLite stops a query that expands views and subqueries too far ("VIEWs
+/// and/or subqueries nested too deep"), counting a view again for every
+/// mention. The default plugins' views and queries must use at most half of
+/// the limit, so plugins built on them still fit.
+#[test]
+fn default_plugin_queries_leave_room_under_sqlites_expansion_limit() {
+    let (_d, mut host, joint, food, _gas, pay) = setup("expansion-limit");
+    let account = |host: &mut Host, name: &str, kind: &str| {
+        id(&act(
+            host,
+            json!({"action": "account.create", "name": name, "kind": kind}),
+        ))
+    };
+    let mine = account(&mut host, "My chequing", "asset");
+    let fun = account(&mut host, "Fun money", "expense");
+    let tfsa = account(&mut host, "TFSA", "asset");
+    let txn = |host: &mut Host, from: i64, cents: i64, to: i64| {
+        act(
+            host,
+            json!({"action": "transaction.create", "date": "2026-12-01", "payee": "x", "account_id": from, "amount_cents": cents, "category_id": to}),
+        );
+    };
+    txn(&mut host, joint, 400_000, pay);
+    txn(&mut host, joint, -30_000, food);
+    txn(&mut host, joint, -40_000, mine);
+    txn(&mut host, joint, -50_000, tfsa);
+    let run = |host: &mut Host, plugin: &str, cmd: &str, args: Value| {
+        let out = host.command(Ctx::user(), plugin, cmd, args).unwrap();
+        assert!(
+            out.plugin_errors.is_empty(),
+            "{cmd}: {:?}",
+            out.plugin_errors
+        );
+    };
+    // The most expansive setup: some accounts chosen, crossings, targets.
+    run(
+        &mut host,
+        "budget",
+        "set_accounts",
+        json!({"account_ids": [joint, tfsa]}),
+    );
+    run(
+        &mut host,
+        "budget",
+        "set_crossing_rule",
+        json!({"account_id": mine, "out": fun}),
+    );
+    run(
+        &mut host,
+        "budget",
+        "set_target",
+        json!({"category_id": food, "kind": "percent", "value": 10}),
+    );
+    run(
+        &mut host,
+        "budget",
+        "set_target",
+        json!({"category_id": tfsa, "kind": "fixed", "value": 50_000}),
+    );
+    run(
+        &mut host,
+        "investments",
+        "set_account",
+        json!({"account_id": tfsa, "type": "tfsa", "owner": "Me"}),
+    );
+
+    host.book().set_expansion_limit(500).unwrap();
+    run(&mut host, "budget", "summary", json!({"month": "2026-12"}));
+    run(
+        &mut host,
+        "budget",
+        "crossings",
+        json!({"month": "2026-12"}),
+    );
+    run(&mut host, "investments", "overview", json!({}));
+    let views = host.book().published_views().unwrap();
+    assert!(views.iter().any(|v| v == "i_budget_postings"), "{views:?}");
+    for v in views {
+        host.book()
+            .query(&format!("SELECT * FROM {v}"))
+            .unwrap_or_else(|e| panic!("{v}: {e}"));
+    }
+    // The spending chart's heaviest query.
+    host.book()
+        .query(
+            "SELECT month, SUM(amount_cents) FROM (
+               SELECT b.month, b.category_id, MAX(COALESCE(b.max_cents, b.amount_cents)) AS amount_cents
+               FROM i_budget_amounts b JOIN v_accounts a ON a.id = b.category_id AND a.kind = 'expense'
+               GROUP BY 1, 2) GROUP BY 1",
+        )
+        .unwrap();
+}

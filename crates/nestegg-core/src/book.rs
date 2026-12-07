@@ -127,6 +127,17 @@ impl Book {
         &self.conn
     }
 
+    /// Lower SQLite's limit on how far one query may expand views and
+    /// subqueries (1000 by default; SQLite counts every mention of a view
+    /// again, so views built on views add up fast). Tests use it to check the
+    /// default plugins' queries leave room for plugins built on top of them.
+    #[doc(hidden)]
+    pub fn set_expansion_limit(&self, limit: i32) -> Result<()> {
+        self.conn
+            .set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_EXPR_DEPTH, limit)?;
+        Ok(())
+    }
+
     fn init(mut conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", true)?;
         schema::migrate(&mut conn)?;

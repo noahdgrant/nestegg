@@ -41,14 +41,15 @@ SELECT month, category_id, kind, value, max, income_base, base_cents, amount_cen
           0) AS planned_cents
       FROM months m
     ),
+    -- income is read once: SQLite expands a view again for every mention.
     based AS (
-      SELECT month, income_base,
-        CASE income_base
-          WHEN 'this_month' THEN COALESCE((SELECT cents FROM income i WHERE i.month = s.month), 0)
-          WHEN 'planned' THEN planned_cents
-          ELSE COALESCE((SELECT cents FROM income i WHERE i.month = strftime('%Y-%m', s.month || '-01', '-1 month')), 0)
-        END AS base_cents
+      SELECT s.month, s.income_base,
+        CASE s.income_base WHEN 'planned' THEN s.planned_cents ELSE COALESCE(i.cents, 0) END AS base_cents
       FROM settings s
+      LEFT JOIN income i ON s.income_base <> 'planned' AND i.month = CASE s.income_base
+        WHEN 'this_month' THEN s.month
+        ELSE strftime('%Y-%m', s.month || '-01', '-1 month')
+      END
     ),
     targets AS (
       SELECT CAST(key AS INTEGER) AS category_id, json_extract(v, '$.kind') AS kind, json_extract(v, '$.value') AS value,
