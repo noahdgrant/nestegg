@@ -74,8 +74,18 @@ async function renderImport() {
   );
 }
 
+// Categories picked but not approved yet, by transaction id. Approving one
+// reloads the list, so the others are kept here rather than in their selects.
+const picked = new Map();
+let approveChosen = null;
+function showChosen() {
+  if (!approveChosen) return;
+  approveChosen.style.display = picked.size ? "" : "none";
+  approveChosen.textContent = `Approve ${picked.size} chosen`;
+}
+
 function categoryPicker(item, all) {
-  const chosen = item.uncategorized ? item.suggestion?.category_id : item.category_id;
+  const chosen = picked.get(item.transaction_id) ?? (item.uncategorized ? item.suggestion?.category_id : item.category_id);
   const labels = nestegg.accountLabels(all);
   const group = (label, kinds) =>
     el(
@@ -85,7 +95,7 @@ function categoryPicker(item, all) {
         .filter((a) => kinds.includes(a.kind) && a.id !== item.account_id)
         .map((a) => el("option", { value: a.id, selected: a.id === chosen }, labels.get(a.id))),
     );
-  return el(
+  const select = el(
     "select",
     { "aria-label": `Category for ${item.payee}` },
     el("option", { value: "", selected: chosen === undefined || chosen === null }, "Choose…"),
@@ -93,11 +103,20 @@ function categoryPicker(item, all) {
     group("Income", ["income"]),
     group("Transfer to/from", ["asset", "liability"]),
   );
+  select.addEventListener("change", () => {
+    if (select.value) picked.set(item.transaction_id, Number(select.value));
+    else picked.delete(item.transaction_id);
+    showChosen();
+  });
+  return select;
 }
 
 async function renderReview() {
   const [items, all] = await Promise.all([nestegg.command("list"), accounts()]);
   const box = document.getElementById("review");
+  // Forget picks for transactions that have left the list.
+  const listed = new Set(items.map((i) => i.transaction_id));
+  for (const id of picked.keys()) if (!listed.has(id)) picked.delete(id);
   if (items.length === 0) {
     box.replaceChildren(el("div", { class: "empty" }, "Nothing to review."));
     return;
@@ -119,6 +138,22 @@ async function renderReview() {
     },
     `Approve ${confident} confident suggestion${confident === 1 ? "" : "s"}`,
   );
+  approveChosen = el(
+    "button",
+    {
+      class: "btn primary",
+      onclick: async () => {
+        const chosen = [...picked].map(([transaction_id, category_id]) => ({ transaction_id, category_id }));
+        try {
+          await nestegg.command("approve", { items: chosen });
+          nestegg.toast(`Approved ${chosen.length}`);
+        } catch (e) {
+          nestegg.toast(e.message, "error");
+        }
+      },
+    },
+  );
+  showChosen();
 
   const rows = items.map((item) => {
     const picker = categoryPicker(item, all);
@@ -161,7 +196,7 @@ async function renderReview() {
   });
 
   box.replaceChildren(
-    el("div", { class: "row" }, el("h2", {}, `To review (${items.length})`), el("span", { class: "spacer" }), approveAll),
+    el("div", { class: "row" }, el("h2", {}, `To review (${items.length})`), el("span", { class: "spacer" }), approveChosen, approveAll),
     el(
       "table",
       { class: "data" },
