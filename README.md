@@ -1,4 +1,4 @@
-# Nestegg
+# <img src="docs/logo.svg" width="40" height="40" alt="" align="top" /> Nestegg
 
 Household finance app built from a small, correct core plus plugins. The app ships a simple default UI,
 and you ask an AI agent to customize the rest: layouts, views, charts, classifiers, budgeting.

@@ -132,7 +132,8 @@ body.shell { background: var(--bg); height: 100vh; display: flex; flex-direction
   display: flex; align-items: center; gap: 16px; padding: 0 16px; height: 48px;
   border-bottom: 1px solid var(--border); background: var(--surface);
 }
-.brand { font-weight: 700; letter-spacing: -0.01em; }
+.brand { font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+.brand-mark { flex: none; }
 #nav { display: flex; gap: 4px; overflow-x: auto; }
 #nav a {
   color: var(--muted); text-decoration: none; padding: 6px 10px; border-radius: var(--radius); white-space: nowrap;

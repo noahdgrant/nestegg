@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="nestegg-gold" cx=".35" cy=".3" r=".8">
+      <stop offset="0" stop-color="#fff4c2"/>
+      <stop offset=".3" stop-color="#f6c443"/>
+      <stop offset=".75" stop-color="#d39a17"/>
+      <stop offset="1" stop-color="#8f6106"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#2f6f4f"/>
+  <path d="M32 10C41 10 47 24 47 34C47 45 40 52 32 52C24 52 17 45 17 34C17 24 23 10 32 10Z" fill="url(#nestegg-gold)"/>
+  <ellipse cx="26" cy="22" rx="3" ry="6" transform="rotate(22 26 22)" fill="#fff" opacity=".6"/>
+</svg>
