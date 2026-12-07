@@ -1,5 +1,6 @@
 // Budget page: pick a month, set what percent targets are a percent of, and
-// give each spending category a target (% of income or a fixed amount).
+// give spending categories, groups of them, and accounts you save into a
+// target (% of income or a fixed amount, or a range such as 50-60).
 "use strict";
 const { el, money, moneyText, parseMoney } = nestegg;
 
@@ -105,43 +106,71 @@ function incomeCard(s) {
 }
 
 function totals(s) {
-  const pct = s.base_cents > 0 ? ` (${Math.round((s.budgeted_cents / s.base_cents) * 100)}%)` : "";
+  const pct = (cents) => (s.base_cents > 0 ? ` (${Math.round((cents / s.base_cents) * 100)}%)` : "");
+  const range = (lo, hi) => (hi > lo ? `${moneyText(lo)}–${moneyText(hi)}` : moneyText(lo));
   const item = (label, value, cls = "") => el("div", {}, el("span", { class: "label" }, label), el("span", { class: `value ${cls}` }, value));
+  const left = (s.budgeted_max_cents ?? s.budgeted_cents) - s.spent_cents;
   return el(
     "div",
     { class: "totals" },
-    item("Budgeted", `${moneyText(s.budgeted_cents)}${pct}`),
+    item("Spending budget", `${range(s.budgeted_cents, s.budgeted_max_cents ?? s.budgeted_cents)}${pct(s.budgeted_cents)}`),
+    s.saving_target_cents ? item("Saving target", `${moneyText(s.saving_target_cents)}${pct(s.saving_target_cents)}`) : null,
     item("Left to budget", moneyText(s.unbudgeted_cents), s.unbudgeted_cents < 0 ? "neg-text" : ""),
     item("Spent", moneyText(s.spent_cents)),
-    item("Left to spend", moneyText(s.budgeted_cents - s.spent_cents), s.budgeted_cents - s.spent_cents < 0 ? "neg-text" : ""),
+    item("Left to spend", moneyText(left), left < 0 ? "neg-text" : ""),
+    s.saving_target_cents ? item("Saved", moneyText(s.saved_cents)) : null,
   );
 }
 
-function targetCell(c) {
+/** "50-60" or "50–60" -> [50, 60]; "12.5" -> [12.5, null]. */
+function parseTarget(raw, unit) {
+  const parts = raw.split(/\s*[-–—]\s*|\s+to\s+/).filter((p) => p !== "");
+  if (parts.length < 1 || parts.length > 2) return null;
+  const one = (p) => {
+    if (unit === "percent") {
+      const v = Number(p.replace("%", ""));
+      return Number.isFinite(v) ? v : null;
+    }
+    return parseMoney(p);
+  };
+  const vals = parts.map(one);
+  if (vals.some((v) => v === null)) return null;
+  return [vals[0], vals[1] ?? null];
+}
+
+function shownTarget(c) {
+  const f = (v) => (c.kind === "percent" ? String(v) : (v / 100).toFixed(2));
+  if (c.kind !== "percent" && c.kind !== "fixed") return "";
+  return c.max != null ? `${f(c.value)}–${f(c.max)}` : f(c.value);
+}
+
+function targetCell(c, byId) {
   if (c.uncategorized) return el("td", { class: "muted" }, "Not budgeted");
+  if (c.within != null) return el("td", { class: "muted" }, `Counted in ${byId.get(c.within)?.name ?? "its group"}`);
   const unit = el(
     "select",
     { "aria-label": `${c.name} target unit` },
     el("option", { value: "percent", selected: c.kind !== "fixed" }, "% of income"),
     el("option", { value: "fixed", selected: c.kind === "fixed" }, "$ per month"),
   );
-  const shown = c.kind === "percent" ? String(c.value) : c.kind === "fixed" ? (c.value / 100).toFixed(2) : "";
-  const input = el("input", { "aria-label": `${c.name} target`, value: shown, placeholder: "—", inputmode: "decimal" });
+  const input = el("input", {
+    "aria-label": `${c.name} target`,
+    title: "A number, or a range such as 50-60",
+    value: shownTarget(c),
+    placeholder: "—",
+    inputmode: "decimal",
+  });
   const save = () => {
     const raw = input.value.trim();
     if (raw === "") {
       if (c.kind) run("clear_target", scoped({ category_id: c.category_id }));
+      else if (pending.delete(c.category_id)) render();
       return;
     }
-    let value;
-    if (unit.value === "percent") {
-      value = Number(raw.replace("%", ""));
-      if (!Number.isFinite(value)) return nestegg.toast(`"${raw}" is not a percent`, "error");
-    } else {
-      value = parseMoney(raw);
-      if (value === null) return nestegg.toast(`"${raw}" is not an amount`, "error");
-    }
-    run("set_target", scoped({ category_id: c.category_id, kind: unit.value, value }));
+    const parsed = parseTarget(raw, unit.value);
+    if (!parsed) return nestegg.toast(`"${raw}" is not ${unit.value === "percent" ? "a percent" : "an amount"} or a range like 50-60`, "error");
+    const [value, max] = parsed;
+    run("set_target", scoped({ category_id: c.category_id, kind: unit.value, value, max }));
   };
   input.addEventListener("change", save);
   unit.addEventListener("change", () => input.value.trim() !== "" && save());
@@ -156,26 +185,92 @@ function targetCell(c) {
   );
 }
 
-function row(c) {
-  const budget = c.amount_cents;
-  const left = budget == null ? null : budget - c.spent_cents;
-  const ratio = budget > 0 ? Math.min(1, c.spent_cents / budget) : c.spent_cents > 0 && budget === 0 ? 1 : 0;
-  const over = budget != null && c.spent_cents > budget;
+const amountText = (lo, hi) => (hi != null && hi > lo ? `${moneyText(lo)}–${moneyText(hi)}` : moneyText(lo));
+
+function nameCell(c) {
+  return el("td", { style: `padding-left:${12 + c.depth * 18}px`, class: c.group ? "group-name" : "" }, c.name);
+}
+
+function row(c, byId) {
+  const low = c.amount_cents;
+  const limit = c.max_cents ?? low; // over the top of a range is over budget
+  const spent = c.spent_cents;
+  const left = limit == null ? null : limit - spent;
+  const ratio = limit > 0 ? Math.min(1, spent / limit) : spent > 0 && limit === 0 ? 1 : 0;
+  const over = limit != null && spent > limit;
   return el(
     "tr",
-    {},
-    el("td", {}, c.name),
-    targetCell(c),
-    el("td", { class: "num" }, budget == null ? el("span", { class: "muted" }, "—") : money(budget)),
-    el("td", { class: "num" }, money(c.spent_cents)),
+    { class: c.group ? "group" : "" },
+    nameCell(c),
+    targetCell(c, byId),
+    el("td", { class: "num" }, low == null ? el("span", { class: "muted" }, "—") : amountText(low, c.max_cents)),
+    el("td", { class: "num" }, money(spent)),
     el("td", { class: "num" }, left == null ? "" : el("span", { class: left < 0 ? "neg-text amount" : "amount" }, moneyText(left))),
     el(
       "td",
       { class: "bar-cell" },
-      budget == null ? null : el("div", { class: `bar${over ? " over" : ""}`, title: `${Math.round((c.spent_cents / Math.max(budget, 1)) * 100)}% spent` },
+      limit == null ? null : el("div", { class: `bar${over ? " over" : ""}`, title: `${Math.round((spent / Math.max(limit, 1)) * 100)}% spent` },
         el("span", { style: `width:${(ratio * 100).toFixed(1)}%` })),
     ),
   );
+}
+
+function savingRow(c, byId) {
+  const goal = c.amount_cents;
+  const saved = c.saved_cents;
+  const short = goal == null ? null : Math.max(0, goal - saved);
+  const ratio = goal > 0 ? Math.max(0, Math.min(1, saved / goal)) : goal === 0 ? 1 : 0;
+  return el(
+    "tr",
+    { class: c.group ? "group" : "" },
+    nameCell(c),
+    targetCell(c, byId),
+    el("td", { class: "num" }, goal == null ? el("span", { class: "muted" }, "—") : amountText(goal, c.max_cents)),
+    el("td", { class: "num" }, money(saved)),
+    el("td", { class: "num" }, short == null ? "" : short === 0 ? el("span", { class: "muted" }, "Done") : moneyText(short)),
+    el(
+      "td",
+      { class: "bar-cell" },
+      goal == null ? null : el("div", { class: `bar saving${ratio >= 1 ? " done" : ""}`, title: `${Math.round(ratio * 100)}% saved` },
+        el("span", { style: `width:${(ratio * 100).toFixed(1)}%` })),
+    ),
+  );
+}
+
+/** Accounts with a saving target, what's inside them, and ones being added. */
+function savingSection(s, byId) {
+  const targeted = new Set(s.saving.filter((c) => c.kind || pending.has(c.category_id)).map((c) => c.category_id));
+  const inTargeted = (c) => {
+    for (let p = c; p; p = byId.get(p.parent_id)) if (targeted.has(p.category_id)) return true;
+    return false;
+  };
+  const shown = s.saving.filter(inTargeted);
+  const choices = s.saving.filter((c) => !inTargeted(c) && !c.kind);
+  const add = el(
+    "select",
+    { "aria-label": "Add a saving target" },
+    el("option", { value: "" }, "Add an account you save into…"),
+    choices.map((c) => el("option", { value: String(c.category_id) }, `${"  ".repeat(c.depth)}${c.name}`)),
+  );
+  add.addEventListener("change", () => {
+    if (!add.value) return;
+    pending.add(Number(add.value));
+    render().then(() => document.querySelector(`input[aria-label="${CSS.escape(byId.get(Number(add.value)).name)} target"]`)?.focus());
+  });
+  return [
+    el("h3", { style: "margin:8px 0 0" }, "Saving"),
+    shown.length
+      ? el(
+          "table",
+          { class: "data" },
+          el("thead", {}, el("tr", {},
+            el("th", {}, "Account"), el("th", {}, "Target"), el("th", { class: "num" }, "Goal"),
+            el("th", { class: "num" }, "Saved"), el("th", { class: "num" }, "Still to save"), el("th", {}, ""))),
+          el("tbody", {}, shown.map((c) => savingRow(c, byId))),
+        )
+      : el("p", { class: "muted", style: "margin:0" }, "Set aside part of your income for savings, investments or paying down debt. Saved is the money moved into the account this month."),
+    choices.length ? el("div", {}, add) : null,
+  ];
 }
 
 async function render() {
@@ -187,27 +282,34 @@ async function render() {
     app.replaceChildren(header(), el("div", { class: "empty" }, e.message));
     return;
   }
-  // Same-named categories get enough of their path to tell apart.
-  const labels = nestegg.accountLabels(s.categories.map((c) => ({ id: c.category_id, path: c.path })));
-  for (const c of s.categories) c.name = labels.get(c.category_id);
+  // Same-named accounts get enough of their path to tell apart.
+  const all = [...s.categories, ...s.saving];
+  const labels = nestegg.accountLabels(all.map((c) => ({ id: c.category_id, path: c.path })));
+  for (const c of all) c.name = labels.get(c.category_id);
+  const byId = new Map(all.map((c) => [c.category_id, c]));
+  for (const c of s.saving) if (c.kind) pending.delete(c.category_id);
   if (s.categories.filter((c) => !c.uncategorized).length === 0) {
     app.replaceChildren(header(), el("div", { class: "empty" }, "No spending categories yet. Add one from the Accounts page."));
     return;
   }
-  const isUnused = (c) => !c.used && c.kind === null && !c.uncategorized;
+  // Categories never spent from and without a target stay out of the way, and
+  // so do groups with nothing shown inside.
+  const isUnused = (c) => !c.used && c.kind === null && !c.uncategorized && c.within === null &&
+    !s.categories.some((d) => d.kind !== null && d.path.startsWith(`${c.path}:`));
   const unused = s.categories.filter(isUnused);
   const shown = showUnused ? s.categories : s.categories.filter((c) => !isUnused(c));
   app.replaceChildren(
     header(),
     incomeCard(s),
     totals(s),
+    el("h3", { style: "margin:8px 0 0" }, "Spending"),
     el(
       "table",
       { class: "data" },
       el("thead", {}, el("tr", {},
         el("th", {}, "Category"), el("th", {}, "Target"), el("th", { class: "num" }, "Budget"),
         el("th", { class: "num" }, "Spent"), el("th", { class: "num" }, "Left"), el("th", {}, ""))),
-      el("tbody", {}, shown.map(row)),
+      el("tbody", {}, shown.map((c) => row(c, byId))),
     ),
     unused.length || showUnused
       ? el(
@@ -216,11 +318,14 @@ async function render() {
           showUnused ? "Hide unused categories" : `Show ${unused.length} unused categor${unused.length === 1 ? "y" : "ies"}`,
         )
       : "",
+    ...savingSection(s, byId),
   );
 }
 
 // Categories never spent from and without a target stay out of the way.
 let showUnused = false;
+// Saving accounts picked from "Add" that don't have a target yet.
+const pending = new Set();
 
 nestegg.ready.then(render);
 nestegg.onData(render);

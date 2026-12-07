@@ -636,6 +636,127 @@ fn budget_targets_follow_income_and_month_overrides() {
 }
 
 #[test]
+fn budget_targets_groups_ranges_and_savings() {
+    let (_d, mut host, chq, _food, _gas, pay) = setup("budget-groups");
+    let account = |host: &mut Host, name: &str, kind: &str, parent: Option<i64>| {
+        id(&act(
+            host,
+            json!({"action": "account.create", "name": name, "kind": kind, "parent_id": parent}),
+        ))
+    };
+    let fixed = account(&mut host, "Fixed costs", "expense", None);
+    let rent = account(&mut host, "Rent", "expense", Some(fixed));
+    let phone = account(&mut host, "Phone", "expense", Some(fixed));
+    let fun = account(&mut host, "Guilt-free", "expense", None);
+    let dining = account(&mut host, "Dining", "expense", Some(fun));
+    let emergency = account(&mut host, "Emergency fund", "asset", None);
+    let invest = account(&mut host, "Investments", "asset", None);
+    let tfsa = account(&mut host, "TFSA", "asset", Some(invest));
+    let rrsp = account(&mut host, "RRSP", "asset", Some(invest));
+
+    let txn = |host: &mut Host, from: i64, cents: i64, to: i64| {
+        act(
+            host,
+            json!({"action": "transaction.create", "date": "2026-12-10", "payee": "x", "account_id": from, "amount_cents": cents, "category_id": to}),
+        );
+    };
+    txn(&mut host, chq, 500_000, pay);
+    txn(&mut host, chq, -200_000, rent);
+    txn(&mut host, chq, -10_000, phone);
+    txn(&mut host, chq, -30_000, dining);
+    txn(&mut host, chq, -30_000, emergency);
+    txn(&mut host, chq, -50_000, tfsa);
+    // Moving money between two accounts in a group isn't new saving.
+    txn(&mut host, tfsa, -20_000, rrsp);
+
+    let budget = |host: &mut Host, cmd: &str, args: Value| -> Result<Value, String> {
+        let out = host
+            .command(Ctx::new("agent"), "budget", cmd, args)
+            .map_err(|e| e.to_string())?;
+        assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+        Ok(out.result)
+    };
+    budget(&mut host, "set_income", json!({"base": "this_month"})).unwrap();
+    let set = |host: &mut Host, cat: i64, value: f64, max: Option<f64>| {
+        budget(
+            host,
+            "set_target",
+            json!({"category_id": cat, "kind": "percent", "value": value, "max": max}),
+        )
+    };
+    set(&mut host, fixed, 50.0, Some(60.0)).unwrap();
+    set(&mut host, fun, 20.0, Some(35.0)).unwrap();
+    set(&mut host, emergency, 5.0, Some(10.0)).unwrap();
+    set(&mut host, invest, 10.0, None).unwrap();
+
+    // A group and a category in it can't both have targets.
+    let err = set(&mut host, rent, 40.0, None).unwrap_err();
+    assert!(
+        err.contains("inside Fixed costs, which has a target"),
+        "{err}"
+    );
+    let err = set(&mut host, tfsa, 5.0, None).unwrap_err();
+    assert!(err.contains("inside Investments"), "{err}");
+    let solo = account(&mut host, "Gifts", "expense", None);
+    let card = account(&mut host, "Cards", "expense", Some(solo));
+    budget(
+        &mut host,
+        "set_target",
+        json!({"category_id": card, "kind": "fixed", "value": 5000, "month": "2026-12"}),
+    )
+    .unwrap();
+    let err = set(&mut host, solo, 1.0, None).unwrap_err();
+    assert!(err.contains("Cards, inside Gifts, has a target"), "{err}");
+    let err = set(&mut host, fun, 30.0, Some(20.0)).unwrap_err();
+    assert!(err.contains("at least value"), "{err}");
+
+    let row = host
+        .book()
+        .query(&format!(
+            "SELECT amount_cents, max_cents FROM budget_amounts WHERE month = '2026-12' AND category_id = {fixed}"
+        ))
+        .unwrap()
+        .rows
+        .remove(0);
+    assert_eq!(
+        (row["amount_cents"].clone(), row["max_cents"].clone()),
+        (json!(250_000), json!(300_000))
+    );
+
+    let s = budget(&mut host, "summary", json!({"month": "2026-12"})).unwrap();
+    let find = |list: &str, id: i64| -> Value {
+        s[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["category_id"] == id)
+            .cloned()
+            .unwrap()
+    };
+    let f = find("categories", fixed);
+    assert_eq!(f["group"], true);
+    assert_eq!(f["spent_cents"], 210_000, "rent and phone");
+    assert_eq!(f["max_cents"], 300_000);
+    assert_eq!(find("categories", rent)["within"], fixed);
+    assert_eq!(find("categories", rent)["depth"], 1);
+    assert_eq!(find("saving", emergency)["saved_cents"], 30_000);
+    assert_eq!(find("saving", invest)["saved_cents"], 50_000);
+    assert_eq!(find("saving", tfsa)["within"], invest);
+
+    // Budgeted: 50% + 20% + the $50 card; saving: 5% + 10% of $5,000.
+    assert_eq!(s["budgeted_cents"], 250_000 + 100_000 + 5_000);
+    assert_eq!(s["budgeted_max_cents"], 300_000 + 175_000 + 5_000);
+    assert_eq!(s["saving_target_cents"], 25_000 + 50_000);
+    assert_eq!(s["saved_cents"], 80_000);
+    assert_eq!(s["spent_cents"], 240_000);
+    assert_eq!(s["unbudgeted_cents"], 500_000 - 355_000 - 75_000);
+
+    // Income accounts still can't have targets.
+    let err = set(&mut host, pay, 1.0, None).unwrap_err();
+    assert!(err.contains("an income account"), "{err}");
+}
+
+#[test]
 fn a_turned_off_plugin_is_listed_but_doesnt_run() {
     let dir = TempDir::new("off");
     install_defaults(&dir.0).unwrap();

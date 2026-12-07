@@ -14,7 +14,8 @@
     "budget_amounts": [
       "month",
       "category_id",
-      "amount_cents"
+      "amount_cents",
+      "max_cents"
     ]
   }
 }

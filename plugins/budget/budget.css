@@ -16,3 +16,4 @@
 .bar.over > span { background: var(--negative); }
 td.bar-cell { width: 18%; }
 .neg-text { color: var(--negative); }
+tr.group > td.group-name { font-weight: 600; }
