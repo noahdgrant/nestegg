@@ -133,27 +133,33 @@ plugin.commands.summary = ({ month }) => {
         SELECT id, id FROM v_accounts
         UNION ALL SELECT sub.top, a.id FROM v_accounts a JOIN sub ON a.parent_id = sub.id
       ),
-      -- budget_postings is a deep view; read it once.
-      bp AS MATERIALIZED (
-        SELECT transaction_id, account_id, account_kind, substr(date, 1, 7) AS month, value_cents FROM budget_postings
+      -- Each published view is mentioned once: SQLite expands a view again for
+      -- every mention, and limits how far a query may expand. per: this
+      -- month's flow per account, leaving out opening balances and changes in
+      -- an investment's value (they go against an equity account and aren't
+      -- money spent or saved); an account with any posting at all is used.
+      per AS (
+        SELECT p.account_id,
+          SUM(CASE WHEN substr(p.date, 1, 7) = '${month}' AND NOT EXISTS (
+            SELECT 1 FROM v_postings e WHERE e.transaction_id = p.transaction_id AND e.account_kind = 'equity'
+          ) THEN p.value_cents ELSE 0 END) AS cents
+        FROM budget_postings p GROUP BY p.account_id
       ),
-      -- Opening balances and changes in an investment's value go against an
-      -- equity account; they aren't money spent or saved.
-      eq AS MATERIALIZED (SELECT DISTINCT transaction_id FROM v_postings WHERE account_kind = 'equity'),
-      flow AS (
-        SELECT account_id, SUM(value_cents) AS cents FROM bp
-        WHERE month = '${month}' AND transaction_id NOT IN (SELECT transaction_id FROM eq)
-        GROUP BY account_id
-      ),
-      used AS MATERIALIZED (SELECT DISTINCT account_id FROM bp)
+      roll AS (
+        SELECT sub.top, SUM(per.cents) AS subtree_cents,
+          SUM(CASE WHEN sub.id = sub.top THEN per.cents ELSE 0 END) AS own_cents,
+          MAX(sub.id = sub.top) AS used_here
+        FROM sub JOIN per ON per.account_id = sub.id GROUP BY sub.top
+      )
     SELECT a.id AS category_id, a.name, a.path, a.kind AS account_kind, a.parent_id, a.system_key,
            b.kind, b.value, b.max, b.amount_cents, b.max_cents,
-           COALESCE((SELECT cents FROM flow WHERE account_id = a.id), 0) AS own_cents,
-           (SELECT COALESCE(SUM(f.cents), 0) FROM sub JOIN flow f ON f.account_id = sub.id WHERE sub.top = a.id) AS subtree_cents,
+           COALESCE(r.own_cents, 0) AS own_cents,
+           COALESCE(r.subtree_cents, 0) AS subtree_cents,
            EXISTS (SELECT 1 FROM v_accounts c WHERE c.parent_id = a.id AND c.archived = 0) AS is_group,
-           EXISTS (SELECT 1 FROM used WHERE account_id = a.id) AS used_here,
-           EXISTS (SELECT 1 FROM sub JOIN used u ON u.account_id = sub.id WHERE sub.top = a.id) AS used
+           COALESCE(r.used_here, 0) AS used_here,
+           r.top IS NOT NULL AS used
     FROM v_accounts a
+    LEFT JOIN roll r ON r.top = a.id
     LEFT JOIN budget_amounts b ON b.category_id = a.id AND b.month = '${month}'
     WHERE a.archived = 0
       AND (a.kind = 'expense' OR a.id IN (SELECT account_id FROM budget_accounts))
