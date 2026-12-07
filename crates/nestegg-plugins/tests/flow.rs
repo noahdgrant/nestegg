@@ -1717,6 +1717,7 @@ fn default_plugin_queries_leave_room_under_sqlites_expansion_limit() {
         json!({"month": "2026-12"}),
     );
     run(&mut host, "investments", "overview", json!({}));
+    run(&mut host, "goals", "overview", json!({}));
     let views = host.book().published_views().unwrap();
     assert!(views.iter().any(|v| v == "i_budget_postings"), "{views:?}");
     for v in views {
@@ -1733,4 +1734,127 @@ fn default_plugin_queries_leave_room_under_sqlites_expansion_limit() {
                GROUP BY 1, 2) GROUP BY 1",
         )
         .unwrap();
+}
+
+#[test]
+fn a_goal_spreads_what_is_left_over_the_months_before_its_date() {
+    let (_d, mut host, chq, _food, _gas, pay) = setup("goals");
+    let savings = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Savings", "kind": "asset"}),
+    ));
+    act(
+        &mut host,
+        json!({"action": "transaction.create", "date": "2026-01-02", "payee": "x", "account_id": chq, "amount_cents": 500_000, "category_id": pay}),
+    );
+    act(
+        &mut host,
+        json!({"action": "transaction.create", "date": "2026-01-03", "payee": "x", "account_id": chq, "amount_cents": -30_000, "category_id": savings}),
+    );
+    let run = |host: &mut Host, plugin: &str, cmd: &str, args: Value| -> Value {
+        let out = host.command(Ctx::user(), plugin, cmd, args).unwrap();
+        assert!(
+            out.plugin_errors.is_empty(),
+            "{cmd}: {:?}",
+            out.plugin_errors
+        );
+        out.result
+    };
+    let q = host
+        .book()
+        .query("SELECT strftime('%Y-%m', 'now') AS month, date('now', 'start of month', '+4 months') AS due")
+        .unwrap();
+    let month = q.rows[0]["month"].as_str().unwrap().to_string();
+    let due = q.rows[0]["due"].as_str().unwrap().to_string();
+
+    // Due on the 1st, four months out: this month and the next three.
+    let g = run(
+        &mut host,
+        "goals",
+        "save_goal",
+        json!({"name": "Wedding", "target_cents": 200_000, "due": due, "account_id": savings, "saved_cents": 20_000}),
+    );
+    let gid = g["goal_id"].as_str().unwrap().to_string();
+    let o = run(&mut host, "goals", "overview", json!({}));
+    let goal = &o["goals"][0];
+    assert_eq!(goal["months_left"], 4);
+    assert_eq!(goal["left_cents"], 180_000);
+    assert_eq!(goal["monthly_cents"], 45_000);
+    assert_eq!(goal["status"], "saving");
+    assert_eq!(goal["account_name"], "Savings");
+    assert_eq!(o["accounts"][0]["balance_cents"], 30_000);
+    assert_eq!(o["accounts"][0]["free_cents"], 10_000);
+
+    // Setting more aside lowers what's left to save each month.
+    run(
+        &mut host,
+        "goals",
+        "add_to_goal",
+        json!({"goal_id": gid, "amount_cents": 20_000}),
+    );
+    let o = run(&mut host, "goals", "overview", json!({}));
+    assert_eq!(o["goals"][0]["monthly_cents"], 40_000);
+    let rows = host
+        .book()
+        .query("SELECT source, month, category_id, amount_cents FROM i_budget_amounts WHERE source = 'goals'")
+        .unwrap()
+        .rows;
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["category_id"], savings);
+
+    // The budget uses it as the account's saving target...
+    let saving_row = |host: &mut Host| {
+        let s = run(host, "budget", "summary", json!({"month": month}));
+        let row = s["saving"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["category_id"] == savings)
+            .unwrap()
+            .clone();
+        (row, s["saving_target_cents"].clone())
+    };
+    let (row, total) = saving_row(&mut host);
+    assert_eq!(row["kind"], "provided");
+    assert_eq!(row["amount_cents"], 40_000);
+    assert_eq!(total, 40_000);
+
+    // ...unless it has a target of its own.
+    run(
+        &mut host,
+        "budget",
+        "set_target",
+        json!({"category_id": savings, "kind": "fixed", "value": 25_000}),
+    );
+    let (row, total) = saving_row(&mut host);
+    assert_eq!(row["kind"], "fixed");
+    assert_eq!(row["amount_cents"], 25_000);
+    assert_eq!(row["provided_cents"], 40_000);
+    assert_eq!(total, 25_000);
+
+    // A goal with everything set aside asks for nothing more.
+    run(
+        &mut host,
+        "goals",
+        "add_to_goal",
+        json!({"goal_id": gid, "amount_cents": 160_000}),
+    );
+    let o = run(&mut host, "goals", "overview", json!({}));
+    assert_eq!(o["goals"][0]["status"], "done");
+    assert_eq!(o["goals"][0]["monthly_cents"], 0);
+    run(&mut host, "goals", "delete_goal", json!({"goal_id": gid}));
+    let o = run(&mut host, "goals", "overview", json!({}));
+    assert_eq!(o["goals"], json!([]));
+}
+
+#[test]
+fn default_plugin_pages_have_no_syntax_errors() {
+    let (_d, host, ..) = setup("default-pages");
+    let mut checked = 0;
+    for m in host.plugins() {
+        let problems = nestegg_plugins::check_page_scripts(m);
+        assert!(problems.is_empty(), "{}: {problems:?}", m.manifest.id);
+        checked += 1;
+    }
+    assert_eq!(checked, nestegg_plugins::DEFAULT_PLUGINS.len());
 }

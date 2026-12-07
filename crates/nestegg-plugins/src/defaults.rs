@@ -147,6 +147,29 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "goals",
+        &[
+            (
+                "manifest.json",
+                include_str!("../../../plugins/goals/manifest.json"),
+            ),
+            ("main.js", include_str!("../../../plugins/goals/main.js")),
+            (
+                "amounts.sql",
+                include_str!("../../../plugins/goals/amounts.sql"),
+            ),
+            (
+                "index.html",
+                include_str!("../../../plugins/goals/index.html"),
+            ),
+            (
+                "goals.css",
+                include_str!("../../../plugins/goals/goals.css"),
+            ),
+            ("goals.js", include_str!("../../../plugins/goals/goals.js")),
+        ],
+    ),
+    (
         "spending-chart",
         &[
             (

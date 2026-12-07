@@ -49,6 +49,15 @@
           "plugin": "investments"
         }
       ]
+    },
+    {
+      "id": "goals",
+      "title": "Goals",
+      "regions": [
+        {
+          "plugin": "goals"
+        }
+      ]
     }
   ]
 }

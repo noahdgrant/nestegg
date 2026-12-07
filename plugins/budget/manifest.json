@@ -1,7 +1,7 @@
 {
   "id": "budget",
   "name": "Budget",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Monthly targets for spending categories, groups of them, and accounts you save into: a percent of income or a fixed amount, or a range, compared with what you spent and saved. A budget can cover only some accounts, such as the joint ones.",
   "kinds": [
     "view",
@@ -26,7 +26,7 @@
     "budget_postings": "postings"
   },
   "commands": {
-    "summary": "{month: \"2026-12\"} -> the month's income base; categories: every spending category and group (group, depth, parent_id) with its target (kind, value, max), amount_cents and max_cents, spent_cents (a group's includes everything in it), within (the group whose target counts it) and this_month_only; saving: the same for asset and liability accounts with saved_cents (net money moved in this month, not counting opening balances or value changes, which go against an equity account); totals budgeted_cents, budgeted_max_cents, spent_cents, saving_target_cents, saved_cents, unbudgeted_cents.",
+    "summary": "{month: \"2026-12\"} -> the month's income base; categories: every spending category and group (group, depth, parent_id) with its target (kind, value, max), amount_cents and max_cents, spent_cents (a group's includes everything in it), within (the group whose target counts it), this_month_only, and provided_cents (the month's amount other plugins provide, such as savings goals; when there's no target of its own and no group counts it, it's the target, with kind \"provided\"); saving: the same for asset and liability accounts with saved_cents (net money moved in this month, not counting opening balances or value changes, which go against an equity account); totals budgeted_cents, budgeted_max_cents, spent_cents, saving_target_cents, saved_cents, unbudgeted_cents.",
     "set_target": "{category_id, kind: \"percent\"|\"fixed\", value, max?, month?} -> category_id is a spending category, a group of them, or an asset or liability account (or group) to save into or pay down. percent: value is a % of the month's income base (12.5); fixed: value is cents. max makes it a range (value to max). A group and an account inside it can't both have targets. Without month it applies to every month; with month (\"2026-12\") only that month, where kind \"none\" removes the budget for that month.",
     "clear_target": "{category_id, month?} -> removes the every-month target, or that month's override.",
     "set_income": "{month?: \"2026-12\" | \"default\", base: \"last_month\"|\"this_month\"|\"planned\", planned_cents?} -> what percent targets are a percent of. Default \"default\" (every month without its own setting). Initially last_month.",

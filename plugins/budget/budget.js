@@ -147,7 +147,14 @@ function shownTarget(c) {
 
 function targetCell(c, byId) {
   if (c.uncategorized) return el("td", { class: "muted" }, "Not budgeted");
-  if (c.within != null) return el("td", { class: "muted" }, `Counted in ${byId.get(c.within)?.name ?? "its group"}`);
+  const goals = c.provided_cents != null && c.kind !== "provided"
+    ? el("div", { class: "muted small" }, `Goals: ${moneyText(c.provided_cents)} this month`)
+    : null;
+  if (c.within != null) return el("td", { class: "muted" }, `Counted in ${byId.get(c.within)?.name ?? "its group"}`, goals);
+  if (c.kind === "provided" && !pending.has(c.category_id)) {
+    return el("td", { class: "muted", title: "From your savings goals. Set a target here to use your own instead." }, "From your goals ",
+      el("button", { class: "btn ghost small", onclick: () => { pending.add(c.category_id); render(); } }, "Set my own"));
+  }
   const unit = el(
     "select",
     { "aria-label": `${c.name} target unit` },
@@ -164,7 +171,7 @@ function targetCell(c, byId) {
   const save = () => {
     const raw = input.value.trim();
     if (raw === "") {
-      if (c.kind) run("clear_target", scoped({ category_id: c.category_id }));
+      if (c.kind && c.kind !== "provided") run("clear_target", scoped({ category_id: c.category_id }));
       else if (pending.delete(c.category_id)) render();
       return;
     }
@@ -179,6 +186,7 @@ function targetCell(c, byId) {
     "td",
     {},
     el("span", { class: "target" }, input, unit),
+    goals,
     c.this_month_only
       ? el("span", { class: "chip", style: "margin-left:6px" }, `${shortMonth(month)} only `,
           el("button", { class: "btn ghost small", "aria-label": `Use the usual ${c.name} target`, onclick: () => run("clear_target", { category_id: c.category_id, month }) }, "×"))
