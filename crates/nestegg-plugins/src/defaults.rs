@@ -155,6 +155,21 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "journal",
+        &[
+            (
+                "manifest.json",
+                include_str!("../plugins/journal/manifest.json"),
+            ),
+            ("index.html", include_str!("../plugins/journal/index.html")),
+            (
+                "journal.css",
+                include_str!("../plugins/journal/journal.css"),
+            ),
+            ("journal.js", include_str!("../plugins/journal/journal.js")),
+        ],
+    ),
+    (
         "exchange-rates",
         &[
             (

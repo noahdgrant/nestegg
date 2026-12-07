@@ -144,7 +144,7 @@ async fn screenshots_a_layout_page_when_a_browser_is_available() {
             .err()
             .unwrap()
             .to_string()
-            .contains("pages: accounts, review, budget, spending")
+            .contains("pages: accounts, review, journal, budget, spending")
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -24,6 +24,15 @@
       ]
     },
     {
+      "id": "journal",
+      "title": "Journal",
+      "regions": [
+        {
+          "plugin": "journal"
+        }
+      ]
+    },
+    {
       "id": "budget",
       "title": "Budget",
       "regions": [

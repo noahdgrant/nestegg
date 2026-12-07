@@ -49,6 +49,9 @@ Working today (milestones 1 to 6):
   it's worth, growth, value over time, an Update value box, and TFSA/RRSP/FHSA contribution room),
   `goals` (a Goals page: what you're saving for, by when, how much is set aside, and what to save each month;
   each month's amount becomes a saving target for the goal's account in the budget),
+  `journal` (a Journal page: every transaction with all its postings, filtered by account, month or
+  text, and an editor for a transaction's postings, to split it across categories or record anything
+  the simple form can't),
   `exchange-rates` (an Exchange rates page: each other currency's latest rate and history, from
   rates you set and from transfers between currencies, with a form to add, change or remove rates),
   `transfer-matcher` (merges a transfer between your own accounts that was imported from both
