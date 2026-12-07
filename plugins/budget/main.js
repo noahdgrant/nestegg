@@ -242,3 +242,83 @@ function previousMonth(month) {
   const [y, m] = month.split("-").map(Number);
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
 }
+
+// ---- plans --------------------------------------------------------------
+// A plan is a plugin that provides budget_plans: groups with percent targets,
+// such as a Conscious Spending Plan or pay yourself first.
+
+function planRows() {
+  return nestegg.query(`SELECT * FROM i_budget_plans ORDER BY plan_name, plan_id, position`);
+}
+
+plugin.commands.plans = () => {
+  const plans = new Map();
+  for (const r of planRows()) {
+    if (!plans.has(r.plan_id)) {
+      plans.set(r.plan_id, { plan_id: r.plan_id, name: r.plan_name, description: r.description, credit: r.credit, items: [] });
+    }
+    plans.get(r.plan_id).items.push({
+      item: r.item,
+      side: r.side,
+      min_percent: r.min_percent,
+      max_percent: r.max_percent ?? null,
+      about: r.about,
+    });
+  }
+  return { plans: [...plans.values()], applied: nestegg.db.get("settings", "plan") ?? null };
+};
+
+plugin.commands.apply_plan = ({ plan_id }) => {
+  const items = planRows().filter((r) => r.plan_id === plan_id);
+  if (items.length === 0) {
+    const ids = [...new Set(planRows().map((r) => r.plan_id))];
+    throw new Error(`no plan ${JSON.stringify(plan_id)}; installed plans: ${ids.join(", ") || "none"}`);
+  }
+  const groups = {};
+  const created = [];
+  for (const it of items) {
+    if (it.side !== "spending" && it.side !== "saving") throw new Error(`plan item ${it.item}: side must be "spending" or "saving"`);
+    const kind = it.side === "spending" ? "expense" : "asset";
+    const name = String(it.item).replace(/'/g, "''");
+    let [row] = nestegg.query(
+      `SELECT id FROM v_accounts WHERE parent_id IS NULL AND kind = '${kind}' AND archived = 0 AND name = '${name}'`,
+    );
+    let id = row?.id;
+    if (id === undefined) {
+      id = nestegg.action("account.create", { name: it.item, kind }).id;
+      created.push(it.item);
+    }
+    const t = target("percent", it.min_percent, it.max_percent);
+    checkNoOverlap({ id, name: it.item }, null);
+    nestegg.db.put("targets", String(id), t);
+    groups[it.item] = id;
+  }
+  const plan = { plan_id, name: items[0].plan_name, groups, sorting: "open" };
+  nestegg.db.put("settings", "plan", plan);
+  return { ...plan, created };
+};
+
+plugin.commands.assign = ({ category_id, group_id }) => {
+  const a = targetAccount(category_id);
+  const g = targetAccount(group_id);
+  const kinds = (k) => (k === "expense" ? "spending" : "saving");
+  if (kinds(a.kind) !== kinds(g.kind)) throw new Error(`${a.name} is ${a.kind === "expense" ? "a spending category" : "an account"}; it can't go in ${g.name}`);
+  if (a.id === g.id || lineage(a.id).down.includes(g.id)) throw new Error(`${g.name} is inside ${a.name}`);
+  // The group's target counts it now; a target of its own would count twice.
+  let cleared = false;
+  const ids = [a.id, ...lineage(a.id).down];
+  for (const d of nestegg.db.list("targets")) {
+    if (ids.includes(Number(d.key))) (nestegg.db.delete("targets", d.key), (cleared = true));
+  }
+  for (const d of nestegg.db.list("overrides")) {
+    if (ids.includes(Number(d.key.slice(8)))) (nestegg.db.delete("overrides", d.key), (cleared = true));
+  }
+  nestegg.action("account.update", { id: a.id, parent_id: g.id });
+  return { category: a.name, group: g.name, cleared_target: cleared };
+};
+
+plugin.commands.dismiss_sorting = () => {
+  const plan = nestegg.db.get("settings", "plan");
+  if (plan) nestegg.db.put("settings", "plan", { ...plan, sorting: "dismissed" });
+  return { dismissed: !!plan };
+};

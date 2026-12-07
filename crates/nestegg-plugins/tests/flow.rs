@@ -334,6 +334,27 @@ fn provider_missing_columns_is_reported_and_left_out() {
 }
 
 #[test]
+fn a_used_column_named_source_is_reported() {
+    let dir = TempDir::new("sourcecol");
+    install_defaults(&dir.0).unwrap();
+    write_plugin(
+        &dir.0,
+        "reader",
+        json!({"id": "reader", "name": "Reader", "uses": {"suggestions": ["transaction_id", "source"]},
+               "views": {"r": "SELECT 1 AS x"}}),
+        "",
+    );
+    let host = Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
+    assert_eq!(host.problems.len(), 1, "{:?}", host.problems);
+    assert_eq!(host.problems[0].plugin_id, "reader");
+    assert!(host.problems[0].message.contains("rename the column"));
+    // The interface still works, with source naming the provider.
+    host.book()
+        .query("SELECT source, transaction_id FROM i_suggestions")
+        .unwrap();
+}
+
+#[test]
 fn outcome_reports_whether_anything_changed() {
     let (_d, mut host, chq, food, _, _) = setup("changed");
     let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
@@ -754,6 +775,143 @@ fn budget_targets_groups_ranges_and_savings() {
     // Income accounts still can't have targets.
     let err = set(&mut host, pay, 1.0, None).unwrap_err();
     assert!(err.contains("an income account"), "{err}");
+}
+
+#[test]
+fn a_budget_plan_sets_up_groups_and_categories_can_be_sorted_into_them() {
+    let (_d, mut host, chq, food, gas, _pay) = setup("budget-plans");
+    let budget = |host: &mut Host, cmd: &str, args: Value| -> Result<Value, String> {
+        let out = host
+            .command(
+                Ctx {
+                    group_id: Some("plan".into()),
+                    ..Ctx::new("user")
+                },
+                "budget",
+                cmd,
+                args,
+            )
+            .map_err(|e| e.to_string())?;
+        assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+        Ok(out.result)
+    };
+    let p = budget(&mut host, "plans", json!({})).unwrap();
+    let ids: Vec<&str> = p["plans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["plan_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "fifty-thirty-twenty",
+            "conscious-spending-plan",
+            "pay-yourself-first"
+        ]
+    );
+    assert!(p["applied"].is_null());
+
+    let applied = budget(
+        &mut host,
+        "apply_plan",
+        json!({"plan_id": "conscious-spending-plan"}),
+    )
+    .unwrap();
+    assert_eq!(
+        applied["created"],
+        json!([
+            "Fixed costs",
+            "Investments",
+            "Savings goals",
+            "Guilt-free spending"
+        ])
+    );
+    let fixed = applied["groups"]["Fixed costs"].as_i64().unwrap();
+    let invest = applied["groups"]["Investments"].as_i64().unwrap();
+    let kinds = host
+        .book()
+        .query(&format!(
+            "SELECT kind FROM v_accounts WHERE id IN ({fixed}, {invest}) ORDER BY kind"
+        ))
+        .unwrap()
+        .rows;
+    assert_eq!(kinds[0]["kind"], "asset");
+    assert_eq!(kinds[1]["kind"], "expense");
+    let target = |host: &mut Host, id: i64| {
+        host.book()
+            .query(&format!(
+                "SELECT value, max FROM budget_amounts WHERE category_id = {id} LIMIT 1"
+            ))
+            .unwrap()
+            .rows
+            .remove(0)
+    };
+    assert_eq!(target(&mut host, fixed)["value"], 50);
+    assert_eq!(target(&mut host, fixed)["max"], 60);
+
+    // Applying it again reuses the groups.
+    let again = budget(
+        &mut host,
+        "apply_plan",
+        json!({"plan_id": "conscious-spending-plan"}),
+    )
+    .unwrap();
+    assert_eq!(again["created"], json!([]));
+    assert_eq!(again["groups"]["Fixed costs"], fixed);
+
+    // Sorting a category into a group clears its own target.
+    budget(
+        &mut host,
+        "set_target",
+        json!({"category_id": gas, "kind": "fixed", "value": 6000}),
+    )
+    .unwrap();
+    let moved = budget(
+        &mut host,
+        "assign",
+        json!({"category_id": gas, "group_id": fixed}),
+    )
+    .unwrap();
+    assert_eq!(moved["cleared_target"], true);
+    budget(
+        &mut host,
+        "assign",
+        json!({"category_id": food, "group_id": fixed}),
+    )
+    .unwrap();
+    let paths = host
+        .book()
+        .query(&format!(
+            "SELECT path FROM v_accounts WHERE parent_id = {fixed} ORDER BY path"
+        ))
+        .unwrap()
+        .rows;
+    assert_eq!(paths.len(), 2);
+    assert_eq!(paths[0]["path"], "Fixed costs:Gas");
+    let err = budget(
+        &mut host,
+        "assign",
+        json!({"category_id": chq, "group_id": fixed}),
+    )
+    .unwrap_err();
+    assert!(err.contains("can't go in Fixed costs"), "{err}");
+    let err = budget(&mut host, "apply_plan", json!({"plan_id": "nope"})).unwrap_err();
+    assert!(err.contains("installed plans: "), "{err}");
+
+    let p = budget(&mut host, "plans", json!({})).unwrap();
+    assert_eq!(p["applied"]["plan_id"], "conscious-spending-plan");
+
+    // One undo removes the plan, its groups and the moves.
+    host.book()
+        .undo(&Ctx::user(), UndoTarget::Group("plan".into()))
+        .unwrap();
+    let left = host
+        .book()
+        .query("SELECT COUNT(*) AS n FROM v_accounts WHERE name = 'Fixed costs'")
+        .unwrap()
+        .rows;
+    assert_eq!(left[0]["n"], 0);
 }
 
 #[test]

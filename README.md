@@ -41,9 +41,12 @@ Working today (milestones 1 to 6):
   5 second time limit per call. No file, network or process access.
 - Default plugins: `generic-csv` (column mapping saved per account), `history-classifier` (suggests
   categories from past choices), `import-review` (queue of imported transactions to approve, with a
-  page to import files), `accounts-sidebar`, `register`, `budget` (a monthly target per category,
-  either a percent of income or a fixed amount, with one-month overrides) and `spending-chart`
-  (stacked monthly spending by category against the budget).
+  page to import files), `accounts-sidebar`, `register`, `budget` (monthly targets for categories,
+  groups of them and accounts you save into: a percent of income or a fixed amount or a range, with
+  one-month overrides), `spending-chart` (stacked monthly spending by category against the budget),
+  and three budget plans to start from on the Budget page: `conscious-spending-plan` (from Ramit
+  Sethi's *I Will Teach You to Be Rich*), `pay-yourself-first` (from David Chilton's *The Wealthy
+  Barber*) and `fifty-thirty-twenty` (from Elizabeth Warren and Amelia Warren Tyagi's *All Your Worth*).
 - Web UI (`nestegg serve`): pages built from `layouts/main.json`, each region a plugin's page in a
   sandboxed iframe. Editing a plugin or the layout reloads the browser; a broken layout keeps the last
   good one and shows the error. Changes made from the CLI show up in the open app within a second.

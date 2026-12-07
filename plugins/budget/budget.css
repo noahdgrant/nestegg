@@ -17,3 +17,10 @@
 td.bar-cell { width: 18%; }
 .neg-text { color: var(--negative); }
 tr.group > td.group-name { font-weight: 600; }
+.plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.plan { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; }
+.plan ul { margin: 4px 0; padding-left: 18px; }
+.plan li { margin: 2px 0; }
+.plan > button { align-self: flex-start; margin-top: auto; }
+.small { font-size: 12px; }
+.sort-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; max-width: 480px; }

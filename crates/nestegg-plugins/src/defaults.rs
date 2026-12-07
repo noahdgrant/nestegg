@@ -130,6 +130,27 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
             ),
         ],
     ),
+    (
+        "conscious-spending-plan",
+        &[(
+            "manifest.json",
+            include_str!("../../../plugins/conscious-spending-plan/manifest.json"),
+        )],
+    ),
+    (
+        "pay-yourself-first",
+        &[(
+            "manifest.json",
+            include_str!("../../../plugins/pay-yourself-first/manifest.json"),
+        )],
+    ),
+    (
+        "fifty-thirty-twenty",
+        &[(
+            "manifest.json",
+            include_str!("../../../plugins/fifty-thirty-twenty/manifest.json"),
+        )],
+    ),
 ];
 
 /// Copy any default plugin whose folder is missing into `plugins_dir`. Existing
