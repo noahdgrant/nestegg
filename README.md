@@ -44,6 +44,8 @@ Working today (milestones 1 to 6):
   page to import files), `accounts-sidebar`, `register`, `budget` (monthly targets for categories,
   groups of them and accounts you save into: a percent of income or a fixed amount or a range, with
   one-month overrides), `spending-chart` (stacked monthly spending by category against the budget),
+  `transfer-matcher` (merges a transfer between your own accounts that was imported from both
+  accounts' CSVs, such as a card payment, into one transaction so it isn't counted twice),
   and three budget plans to start from on the Budget page: `conscious-spending-plan` (from Ramit
   Sethi's *I Will Teach You to Be Rich*), `pay-yourself-first` (from David Chilton's *The Wealthy
   Barber*) and `fifty-thirty-twenty` (from Elizabeth Warren and Amelia Warren Tyagi's *All Your Worth*).

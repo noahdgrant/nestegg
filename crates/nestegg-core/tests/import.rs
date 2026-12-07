@@ -219,3 +219,227 @@ fn plugins_can_read_views_but_not_tables() {
     assert!(b.publish_view("accounts", "SELECT 1").is_err());
     assert!(b.publish_view("v_mine", "SELECT 1").is_err());
 }
+
+fn try_apply(book: &mut Book, v: Value) -> Result<Applied, String> {
+    let action: Action = serde_json::from_value(v).expect("valid action json");
+    book.apply(&Ctx::user(), action).map_err(|e| e.to_string())
+}
+
+fn account(book: &mut Book, name: &str, kind: &str, currency: Option<&str>) -> i64 {
+    apply(
+        book,
+        json!({"action": "account.create", "name": name, "kind": kind, "currency": currency}),
+    )
+    .result["id"]
+        .as_i64()
+        .unwrap()
+}
+
+fn row(date: &str, cents: i64, payee: &str) -> Value {
+    json!({"date": date, "amount_cents": cents, "payee": payee, "memo": null, "bank_id": null})
+}
+
+fn created(a: &Applied) -> i64 {
+    a.result["created"][0].as_i64().unwrap()
+}
+
+/// (account_id, amount_cents, value_cents) of each posting, in order.
+fn postings(book: &Book, txn: i64) -> Vec<(i64, i64, i64)> {
+    book.query(&format!(
+        "SELECT account_id, amount_cents, value_cents FROM v_postings WHERE transaction_id = {txn} ORDER BY posting_id"
+    ))
+    .unwrap()
+    .rows
+    .iter()
+    .map(|r| {
+        (
+            r["account_id"].as_i64().unwrap(),
+            r["amount_cents"].as_i64().unwrap(),
+            r["value_cents"].as_i64().unwrap(),
+        )
+    })
+    .collect()
+}
+
+#[test]
+fn both_sides_of_a_transfer_merge_into_one_and_stay_merged() {
+    let (mut b, chq, _) = setup();
+    let visa = account(&mut b, "Visa", "liability", None);
+    let paid = created(&import(
+        &mut b,
+        chq,
+        json!([row("2026-12-01", -50_000, "VISA PAYMENT")]),
+    ));
+    let got = created(&import(
+        &mut b,
+        visa,
+        json!([row("2026-12-02", 50_000, "PAYMENT THANK YOU")]),
+    ));
+
+    let r = apply(
+        &mut b,
+        json!({"action": "transaction.match_transfer", "id": paid, "other_id": got}),
+    );
+    assert_eq!(r.result["merged"], true);
+    assert_eq!(
+        postings(&b, paid),
+        [(chq, -50_000, -50_000), (visa, 50_000, 50_000)]
+    );
+    assert_eq!(
+        n(
+            &b,
+            &format!("SELECT COUNT(*) AS n FROM v_postings WHERE transaction_id = {got}")
+        ),
+        0
+    );
+    let names: Vec<String> = r.events.iter().map(|e| e.name.clone()).collect();
+    assert_eq!(names, ["transaction.changed", "transaction.changed"]);
+
+    // Re-importing the card's CSV doesn't bring the duplicate back.
+    let again = import(
+        &mut b,
+        visa,
+        json!([row("2026-12-02", 50_000, "PAYMENT THANK YOU")]),
+    );
+    assert_eq!(again.result["skipped"], 1);
+    assert_eq!(
+        n(
+            &b,
+            &format!("SELECT COUNT(*) AS n FROM v_import_rows WHERE transaction_id = {paid}")
+        ),
+        2,
+        "both bank rows now stand for the transfer"
+    );
+
+    // Undo restores both entries and their bank rows.
+    b.undo(&Ctx::user(), UndoTarget::Change(r.change_id.unwrap()))
+        .unwrap();
+    assert_eq!(postings(&b, got).len(), 2);
+    assert_eq!(postings(&b, paid).len(), 2);
+    assert_eq!(
+        n(
+            &b,
+            &format!(
+                "SELECT COUNT(*) AS n FROM v_import_rows WHERE transaction_id IN ({paid}, {got})"
+            )
+        ),
+        2
+    );
+    let unc = n(
+        &b,
+        "SELECT id AS n FROM v_accounts WHERE system_key = 'uncategorized'",
+    );
+    assert!(postings(&b, paid).iter().any(|p| p.0 == unc));
+}
+
+#[test]
+fn an_entry_already_categorized_as_the_transfer_absorbs_its_copy() {
+    let (mut b, chq, _) = setup();
+    let savings = account(&mut b, "Savings", "asset", None);
+    let out = created(&import(
+        &mut b,
+        chq,
+        json!([row("2026-12-01", -30_000, "TO SAVINGS")]),
+    ));
+    apply(
+        &mut b,
+        json!({"action": "transaction.set_category", "id": out, "category_id": savings}),
+    );
+    let copy = created(&import(
+        &mut b,
+        savings,
+        json!([row("2026-12-01", 30_000, "FROM CHEQUING")]),
+    ));
+    let r = apply(
+        &mut b,
+        json!({"action": "transaction.match_transfer", "id": out, "other_id": copy}),
+    );
+    assert_eq!(r.result["merged"], false);
+    assert_eq!(
+        n(
+            &b,
+            &format!("SELECT balance_cents AS n FROM v_balances WHERE account_id = {savings}")
+        ),
+        30_000,
+        "counted once"
+    );
+}
+
+#[test]
+fn a_transfer_between_currencies_takes_its_rate_from_what_arrived() {
+    let (mut b, chq, _) = setup();
+    apply(
+        &mut b,
+        json!({"action": "book.set_currency", "currency": "CAD"}),
+    );
+    let usd = account(&mut b, "USD savings", "asset", Some("USD"));
+    apply(
+        &mut b,
+        json!({"action": "price.set", "date": "2026-11-01", "currency": "USD", "rate": 1.35}),
+    );
+    let sent = created(&import(
+        &mut b,
+        chq,
+        json!([row("2026-12-01", -140_000, "TO USD")]),
+    ));
+    let got = created(&import(
+        &mut b,
+        usd,
+        json!([row("2026-12-01", 100_000, "FROM CAD")]),
+    ));
+    apply(
+        &mut b,
+        json!({"action": "transaction.match_transfer", "id": got, "other_id": sent}),
+    );
+    assert_eq!(
+        postings(&b, got),
+        [(usd, 100_000, 140_000), (chq, -140_000, -140_000)]
+    );
+}
+
+#[test]
+fn match_transfer_refuses_entries_that_dont_pair() {
+    let (mut b, chq, food) = setup();
+    let visa = account(&mut b, "Visa", "liability", None);
+    let a = created(&import(
+        &mut b,
+        chq,
+        json!([row("2026-12-01", -50_000, "A")]),
+    ));
+    let same_way = created(&import(
+        &mut b,
+        visa,
+        json!([row("2026-12-01", -50_000, "B")]),
+    ));
+    let other_amount = created(&import(
+        &mut b,
+        visa,
+        json!([row("2026-12-01", 40_000, "C")]),
+    ));
+    let same_account = created(&import(
+        &mut b,
+        chq,
+        json!([row("2026-12-01", 50_000, "D")]),
+    ));
+    let groceries = created(&import(
+        &mut b,
+        visa,
+        json!([row("2026-12-01", 50_000, "E")]),
+    ));
+    apply(
+        &mut b,
+        json!({"action": "transaction.set_category", "id": groceries, "category_id": food}),
+    );
+    let err = |b: &mut Book, other: i64| {
+        try_apply(
+            b,
+            json!({"action": "transaction.match_transfer", "id": a, "other_id": other}),
+        )
+        .unwrap_err()
+    };
+    assert!(err(&mut b, same_way).contains("same way"));
+    assert!(err(&mut b, other_amount).contains("amounts differ"));
+    assert!(err(&mut b, same_account).contains("same account"));
+    assert!(err(&mut b, groceries).contains("already has a category"));
+    assert!(err(&mut b, a).contains("same transaction"));
+}

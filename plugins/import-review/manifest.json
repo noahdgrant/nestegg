@@ -1,7 +1,7 @@
 {
   "id": "import-review",
   "name": "Import review",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Keeps imported transactions in a review queue until you approve or change their category.",
   "kinds": [
     "job",

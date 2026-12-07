@@ -46,7 +46,11 @@ function pending() {
            (a.system_key = 'uncategorized') AS uncategorized
     FROM v_transactions t
     LEFT JOIN v_accounts a ON a.id = t.category_id
+    -- A transfer has a row in each account; show it from the account it was
+    -- imported into.
+    LEFT JOIN v_import_rows r ON r.import_row_id = t.import_row_id
     WHERE t.transaction_id IN (${ids.join(",")})
+      AND (r.account_id IS NULL OR r.account_id = t.account_id)
     ORDER BY t.date, t.transaction_id`);
   return rows.map((r) => {
     const s = sugg.get(r.transaction_id);

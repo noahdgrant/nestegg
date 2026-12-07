@@ -1,0 +1,22 @@
+{
+  "id": "transfer-matcher",
+  "name": "Transfer matcher",
+  "version": "0.1.0",
+  "description": "Finds money moved between your own accounts that was imported from both accounts' CSVs, and merges the two entries into one transfer so it isn't counted twice.",
+  "kinds": [
+    "job",
+    "command"
+  ],
+  "events": [
+    "transaction.imported"
+  ],
+  "permissions": {
+    "actions": [
+      "transaction.match_transfer"
+    ]
+  },
+  "commands": {
+    "find": "{days?: 4} -> pairs of entries that look like one transfer (same amount and currency, opposite signs, two of your accounts, within days), without changing anything: kept, removed, date, amount_cents, from, to; plus ambiguous: entries left alone because several matched equally well.",
+    "match_all": "{days?: 4} -> merge every pair find returns. Runs by itself on each import for the new entries."
+  }
+}
