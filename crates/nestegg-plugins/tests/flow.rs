@@ -1858,3 +1858,167 @@ fn default_plugin_pages_have_no_syntax_errors() {
     }
     assert_eq!(checked, nestegg_plugins::DEFAULT_PLUGINS.len());
 }
+
+/// A plugin that stores notes, first as {text}, from data version 1 as
+/// {body, words}. Its migrate counts how often it runs.
+fn notes_plugin(dir: &std::path::Path, data_version: u32, migrate: &str) {
+    write_plugin(
+        dir,
+        "notes",
+        json!({"id": "notes", "name": "Notes", "data_version": data_version}),
+        &format!(
+            r#"
+plugin.commands.add = ({{ key, text }}) => nestegg.db.put("notes", key, {{ text }});
+plugin.commands.get = ({{ key }}) => nestegg.db.get("notes", key);
+plugin.commands.meta = () => nestegg.db.get("_nestegg", "data_version");
+plugin.commands.poke = () => nestegg.db.put("_nestegg", "data_version", 99);
+{migrate}
+"#
+        ),
+    );
+}
+
+const NOTES_MIGRATE: &str = r#"
+plugin.migrate = (from, to) => {
+  if (from < 1) {
+    for (const d of nestegg.db.list("notes")) {
+      nestegg.db.put("notes", d.key, { body: d.value.text, words: d.value.text.split(" ").length });
+    }
+  }
+  const runs = nestegg.db.get("stats", "migrations") ?? 0;
+  nestegg.db.put("stats", "migrations", runs + 1);
+};
+"#;
+
+fn notes(host: &mut Host, cmd: &str, args: Value) -> Value {
+    host.command(Ctx::user(), "notes", cmd, args)
+        .unwrap()
+        .result
+}
+
+#[test]
+fn a_plugin_upgrades_its_data_once_as_one_undo_group() {
+    let dir = TempDir::new("migrate");
+    notes_plugin(&dir.0, 0, "");
+    let mut host =
+        Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
+    assert!(host.problems.is_empty(), "{:?}", host.problems);
+    notes(
+        &mut host,
+        "add",
+        json!({"key": "a", "text": "buy more eggs"}),
+    );
+    assert_eq!(notes(&mut host, "meta", json!({})), Value::Null);
+
+    // A new version of the plugin stores notes differently.
+    notes_plugin(&dir.0, 1, NOTES_MIGRATE);
+    host.reload(&dir.0, &Default::default()).unwrap();
+    assert!(host.problems.is_empty(), "{:?}", host.problems);
+    assert_eq!(
+        notes(&mut host, "get", json!({"key": "a"})),
+        json!({"body": "buy more eggs", "words": 3})
+    );
+    assert_eq!(notes(&mut host, "meta", json!({})), json!(1));
+
+    // Loading again doesn't migrate again.
+    host.reload(&dir.0, &Default::default()).unwrap();
+    let runs = host
+        .book()
+        .plugin_data_get("notes", "stats", "migrations")
+        .unwrap();
+    assert_eq!(runs, Some(json!(1)));
+
+    // The migration is one undo group: undoing it brings back the old data
+    // and version, so the next load upgrades it again.
+    let undone = host.book().undo(&Ctx::user(), UndoTarget::Last).unwrap();
+    assert_eq!(undone.len(), 3, "the note, the run count and the version");
+    assert_eq!(
+        host.book().plugin_data_get("notes", "notes", "a").unwrap(),
+        Some(json!({"text": "buy more eggs"}))
+    );
+    assert_eq!(
+        host.book()
+            .plugin_data_get("notes", "_nestegg", "data_version")
+            .unwrap(),
+        None
+    );
+    host.reload(&dir.0, &Default::default()).unwrap();
+    assert_eq!(
+        notes(&mut host, "get", json!({"key": "a"}))["words"],
+        json!(3)
+    );
+
+    // A plugin can read its data version but not change it.
+    let err = host
+        .command(Ctx::user(), "notes", "poke", json!({}))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("kept for Nestegg"), "{err}");
+}
+
+#[test]
+fn a_failed_upgrade_changes_nothing_and_the_plugin_does_not_load() {
+    let dir = TempDir::new("migrate-fail");
+    notes_plugin(&dir.0, 0, "");
+    let mut host =
+        Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
+    notes(&mut host, "add", json!({"key": "a", "text": "eggs"}));
+    notes(&mut host, "add", json!({"key": "b", "text": "milk"}));
+
+    // It rewrites the first note, then fails on the second.
+    notes_plugin(
+        &dir.0,
+        1,
+        r#"plugin.migrate = () => {
+          nestegg.db.put("notes", "a", { body: "eggs" });
+          throw new Error("can't read note b");
+        };"#,
+    );
+    host.reload(&dir.0, &Default::default()).unwrap();
+    let p = &host.problems[0];
+    assert_eq!(p.plugin_id, "notes");
+    assert!(
+        p.message
+            .contains("from version 0 to 1 failed, so nothing was changed"),
+        "{}",
+        p.message
+    );
+    assert!(p.message.contains("can't read note b"), "{}", p.message);
+    assert_eq!(
+        host.book().plugin_data_get("notes", "notes", "a").unwrap(),
+        Some(json!({"text": "eggs"}))
+    );
+
+    // No migrate at all is a problem too, and so is data newer than the plugin.
+    notes_plugin(&dir.0, 1, "");
+    host.reload(&dir.0, &Default::default()).unwrap();
+    assert!(
+        host.problems[0].message.contains("sets no plugin.migrate"),
+        "{:?}",
+        host.problems
+    );
+    notes_plugin(&dir.0, 2, NOTES_MIGRATE);
+    host.reload(&dir.0, &Default::default()).unwrap();
+    assert!(host.problems.is_empty(), "{:?}", host.problems);
+    notes_plugin(&dir.0, 1, NOTES_MIGRATE);
+    host.reload(&dir.0, &Default::default()).unwrap();
+    assert!(
+        host.problems[0].message.contains("newer than this copy"),
+        "{:?}",
+        host.problems
+    );
+}
+
+#[test]
+fn a_new_install_starts_at_its_data_version_without_migrating() {
+    let dir = TempDir::new("migrate-new");
+    notes_plugin(
+        &dir.0,
+        3,
+        r#"plugin.migrate = () => { throw new Error("should not run"); };"#,
+    );
+    let mut host =
+        Host::load(Book::open_in_memory().unwrap(), &dir.0, &Default::default()).unwrap();
+    assert!(host.problems.is_empty(), "{:?}", host.problems);
+    assert_eq!(notes(&mut host, "meta", json!({})), json!(3));
+}

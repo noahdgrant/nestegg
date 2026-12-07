@@ -88,6 +88,7 @@ A plugin is a folder in the config folder's `plugins/`, holding `manifest.json`,
 - `permissions.actions`: core actions the plugin may call. Calls to anything else fail.
 - `events`: any of `transaction.imported` (`{transaction_ids, account_id, batch_id}`), `transaction.changed` (`{transaction_id, kind}`, kind `created`, `updated` or `deleted`), `import.completed` (`{batch_id, account_id, created, skipped}`).
 - `views`: `{"name": "SELECT ... FROM plugin_data WHERE plugin_id = '<id>' ..."}`. Publishes the plugin's documents as a view others can read. `plugin_data` columns: `plugin_id, collection, key, value_json`.
+- `data_version`: a whole number, default 0. Raise it when a new version of `main.js` stores its documents differently, and write `plugin.migrate` (below) to upgrade data saved by older versions.
 - `provides`: `{"<interface>": "<one of this plugin's view names>"}`. `uses`: `{"<interface>": ["column", ...]}`. Lets plugins cooperate without naming each other, e.g. `suggestions`.
 
 `main.js` runs in a sandbox with no files, network or timers, 64 MB of memory and 5 seconds per call. It sets functions on `plugin` and calls `nestegg`:
@@ -96,6 +97,7 @@ A plugin is a folder in the config folder's `plugins/`, holding `manifest.json`,
 | --- | --- |
 | `plugin.parse(text, options)` | Parser: return rows `{date, amount_cents, payee, memo?, bank_id?}`. |
 | `plugin.onEvent(name, payload)` | Called for each event listed in `events`. |
+| `plugin.migrate(from, to)` | Upgrades the plugin's documents from data version `from` to `to` (the manifest's `data_version`); handle each step, e.g. `if (from < 2) {...}`. |
 | `plugin.commands.<name> = (args) => result` | Run with `nestegg run <plugin> <name> '<json>'` or `nestegg.command` from the plugin's page. |
 | `nestegg.query(sql)` | Rows from views only. Tables are refused. |
 | `nestegg.action(name, args)` | A permitted core action. Returns its result. |
@@ -103,6 +105,8 @@ A plugin is a folder in the config folder's `plugins/`, holding `manifest.json`,
 | `nestegg.log(...)` | Shown in command output under `logs`. |
 
 Everything a plugin does during one request shares that request's group, so one undo reverts it.
+
+**Upgrading stored data.** When the plugin loads and its saved data is older than the manifest's `data_version`, Nestegg runs `plugin.migrate(from, to)` once, before anything else, as one undo group. Data from before the plugin had a `data_version` is version 0. If `migrate` throws, everything it changed is rolled back and the plugin doesn't load; the error shows in `nestegg check`. A new install with no data starts at `data_version` without migrating. Undoing a migration's group brings the old data back, and the next load upgrades it again. Collections starting with `_` are Nestegg's (`nestegg.db.get("_nestegg", "data_version")` reads the version); plugins can't write them.
 
 ## Plugin pages and the UI kit
 

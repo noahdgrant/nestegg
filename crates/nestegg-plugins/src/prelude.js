@@ -43,6 +43,11 @@ globalThis.__ne_call = (fn, argsJson) => {
       throw new Error(`unknown command '${a.command}' (commands: ${known})`);
     }
     r = c(a.args ?? {});
+  } else if (fn === "migrate") {
+    if (typeof plugin.migrate !== "function") {
+      throw new Error(`its data is version ${a.from} and the manifest's data_version is ${a.to}, but main.js sets no plugin.migrate`);
+    }
+    r = plugin.migrate(a.from, a.to);
   } else if (fn === "commands") {
     r = Object.keys(plugin.commands);
   } else {
