@@ -122,6 +122,31 @@ pub const DEFAULT_PLUGINS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "investments",
+        &[
+            (
+                "manifest.json",
+                include_str!("../../../plugins/investments/manifest.json"),
+            ),
+            (
+                "main.js",
+                include_str!("../../../plugins/investments/main.js"),
+            ),
+            (
+                "index.html",
+                include_str!("../../../plugins/investments/index.html"),
+            ),
+            (
+                "investments.css",
+                include_str!("../../../plugins/investments/investments.css"),
+            ),
+            (
+                "investments.js",
+                include_str!("../../../plugins/investments/investments.js"),
+            ),
+        ],
+    ),
+    (
         "spending-chart",
         &[
             (

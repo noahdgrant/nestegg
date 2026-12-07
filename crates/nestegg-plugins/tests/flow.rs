@@ -1384,6 +1384,139 @@ fn value_changes_and_opening_balances_are_not_saving() {
 }
 
 #[test]
+fn investments_track_contributions_value_growth_and_room() {
+    let (_d, mut host, chq, _food, _gas, _pay) = setup("investments");
+    let account = |host: &mut Host, name: &str| {
+        id(&act(
+            host,
+            json!({"action": "account.create", "name": name, "kind": "asset"}),
+        ))
+    };
+    let tfsa = account(&mut host, "Wealthsimple");
+    let old = account(&mut host, "Assante");
+    let txn = |host: &mut Host, date: &str, from: i64, cents: i64, to: i64| {
+        act(
+            host,
+            json!({"action": "transaction.create", "date": date, "payee": "x", "account_id": from, "amount_cents": cents, "category_id": to}),
+        );
+    };
+    txn(&mut host, "2026-01-10", chq, -320_000, old);
+    txn(&mut host, "2026-07-31", old, -320_000, tfsa); // moved, not contributed
+    txn(&mut host, "2026-11-17", chq, -50_000, tfsa);
+
+    let inv = |host: &mut Host, cmd: &str, args: Value| -> Result<Value, String> {
+        let out = host
+            .command(Ctx::user(), "investments", cmd, args)
+            .map_err(|e| e.to_string())?;
+        assert!(out.plugin_errors.is_empty(), "{:?}", out.plugin_errors);
+        Ok(out.result)
+    };
+    let o = inv(&mut host, "overview", json!({})).unwrap();
+    assert_eq!(o["accounts"], json!([]));
+    assert!(
+        o["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == tfsa)
+    );
+
+    for a in [tfsa, old] {
+        inv(
+            &mut host,
+            "set_account",
+            json!({"account_id": a, "type": "tfsa", "owner": "Noah"}),
+        )
+        .unwrap();
+    }
+    inv(
+        &mut host,
+        "set_account",
+        json!({"account_id": tfsa, "before_cents": 1_000_000}),
+    )
+    .unwrap();
+    let r = inv(
+        &mut host,
+        "update_value",
+        json!({"account_id": tfsa, "value_cents": 3_249_120, "date": "2026-12-07"}),
+    )
+    .unwrap();
+    assert_eq!(r["change_cents"], 3_249_120 - 370_000);
+    let again = inv(
+        &mut host,
+        "update_value",
+        json!({"account_id": tfsa, "value_cents": 3_249_120, "date": "2026-12-07"}),
+    )
+    .unwrap();
+    assert_eq!(again["change_cents"], 0);
+    let eq = host
+        .book()
+        .query("SELECT COUNT(*) AS n FROM v_accounts WHERE kind = 'equity' AND name = 'Investment value changes'")
+        .unwrap()
+        .rows;
+    assert_eq!(eq[0]["n"], 1);
+
+    inv(
+        &mut host,
+        "set_room",
+        json!({"owner": "Noah", "type": "tfsa", "year": 2026, "room_cents": 700_000}),
+    )
+    .unwrap();
+    let o = inv(&mut host, "overview", json!({})).unwrap();
+    let ws = o["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["account_id"] == tfsa)
+        .unwrap()
+        .clone();
+    assert_eq!(ws["contributed_cents"], 370_000);
+    assert_eq!(ws["net_cents"], 1_370_000);
+    assert_eq!(ws["value_cents"], 3_249_120);
+    assert_eq!(ws["growth_cents"], 3_249_120 - 1_370_000);
+    assert_eq!(ws["type_name"], "TFSA");
+    assert_eq!(ws["last_value_update"], "2026-12-07");
+    let assante = o["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["account_id"] == old)
+        .unwrap()
+        .clone();
+    assert_eq!(assante["value_cents"], 0);
+    assert_eq!(assante["net_cents"], 0);
+    assert_eq!(o["totals"]["net_cents"], 1_370_000);
+    assert_eq!(o["totals"]["value_cents"], 3_249_120);
+    // Room: January's and November's contributions; the July move is free.
+    assert_eq!(o["room"][0]["used_cents"], 370_000);
+    assert_eq!(o["room"][0]["left_cents"], 330_000);
+    let h = &o["history"];
+    let months = h["months"].as_array().unwrap();
+    assert_eq!(months[0], "2026-01");
+    let last = months.len() - 1;
+    assert_eq!(h["total"][last], 3_249_120);
+    assert_eq!(h["net"][last], 1_370_000);
+
+    let err = inv(
+        &mut host,
+        "set_room",
+        json!({"owner": "Noah", "type": "non_registered", "year": 2026, "room_cents": 1}),
+    )
+    .unwrap_err();
+    assert!(err.contains("room is for"), "{err}");
+    let err = inv(
+        &mut host,
+        "update_value",
+        json!({"account_id": chq, "value_cents": 1}),
+    )
+    .unwrap_err();
+    assert!(err.contains("add it first"), "{err}");
+    inv(&mut host, "remove_account", json!({"account_id": old})).unwrap();
+    let o = inv(&mut host, "overview", json!({})).unwrap();
+    assert_eq!(o["accounts"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn a_transfer_imported_from_both_accounts_becomes_one() {
     let (_d, mut host, chq, _food, _gas, _pay) = setup("transfers");
     let visa = id(&act(

@@ -40,6 +40,15 @@
           "plugin": "spending-chart"
         }
       ]
+    },
+    {
+      "id": "investments",
+      "title": "Investments",
+      "regions": [
+        {
+          "plugin": "investments"
+        }
+      ]
     }
   ]
 }
