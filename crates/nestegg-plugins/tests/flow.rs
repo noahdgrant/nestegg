@@ -1393,7 +1393,7 @@ fn investments_track_contributions_value_growth_and_room() {
         ))
     };
     let tfsa = account(&mut host, "Wealthsimple");
-    let old = account(&mut host, "Assante");
+    let old = account(&mut host, "Old brokerage");
     let txn = |host: &mut Host, date: &str, from: i64, cents: i64, to: i64| {
         act(
             host,
@@ -1438,14 +1438,14 @@ fn investments_track_contributions_value_growth_and_room() {
     let r = inv(
         &mut host,
         "update_value",
-        json!({"account_id": tfsa, "value_cents": 3_249_120, "date": "2026-12-07"}),
+        json!({"account_id": tfsa, "value_cents": 2_814_560, "date": "2026-12-07"}),
     )
     .unwrap();
-    assert_eq!(r["change_cents"], 3_249_120 - 370_000);
+    assert_eq!(r["change_cents"], 2_814_560 - 370_000);
     let again = inv(
         &mut host,
         "update_value",
-        json!({"account_id": tfsa, "value_cents": 3_249_120, "date": "2026-12-07"}),
+        json!({"account_id": tfsa, "value_cents": 2_814_560, "date": "2026-12-07"}),
     )
     .unwrap();
     assert_eq!(again["change_cents"], 0);
@@ -1472,21 +1472,21 @@ fn investments_track_contributions_value_growth_and_room() {
         .clone();
     assert_eq!(ws["contributed_cents"], 370_000);
     assert_eq!(ws["net_cents"], 1_370_000);
-    assert_eq!(ws["value_cents"], 3_249_120);
-    assert_eq!(ws["growth_cents"], 3_249_120 - 1_370_000);
+    assert_eq!(ws["value_cents"], 2_814_560);
+    assert_eq!(ws["growth_cents"], 2_814_560 - 1_370_000);
     assert_eq!(ws["type_name"], "TFSA");
     assert_eq!(ws["last_value_update"], "2026-12-07");
-    let assante = o["accounts"]
+    let old_brokerage = o["accounts"]
         .as_array()
         .unwrap()
         .iter()
         .find(|a| a["account_id"] == old)
         .unwrap()
         .clone();
-    assert_eq!(assante["value_cents"], 0);
-    assert_eq!(assante["net_cents"], 0);
+    assert_eq!(old_brokerage["value_cents"], 0);
+    assert_eq!(old_brokerage["net_cents"], 0);
     assert_eq!(o["totals"]["net_cents"], 1_370_000);
-    assert_eq!(o["totals"]["value_cents"], 3_249_120);
+    assert_eq!(o["totals"]["value_cents"], 2_814_560);
     // Room: January's and November's contributions; the July move is free.
     assert_eq!(o["room"][0]["used_cents"], 370_000);
     assert_eq!(o["room"][0]["left_cents"], 330_000);
@@ -1494,7 +1494,7 @@ fn investments_track_contributions_value_growth_and_room() {
     let months = h["months"].as_array().unwrap();
     assert_eq!(months[0], "2026-01");
     let last = months.len() - 1;
-    assert_eq!(h["total"][last], 3_249_120);
+    assert_eq!(h["total"][last], 2_814_560);
     assert_eq!(h["net"][last], 1_370_000);
 
     let err = inv(

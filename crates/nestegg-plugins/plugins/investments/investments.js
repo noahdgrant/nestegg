@@ -41,7 +41,7 @@ function updateBox(a) {
   const input = el("input", { "aria-label": `New value of ${a.name}`, placeholder: "Value today", inputmode: "decimal" });
   const save = async () => {
     const cents = nestegg.parseMoney(input.value);
-    if (cents === null) return nestegg.toast("Type the value, like 32491.20", "error");
+    if (cents === null) return nestegg.toast("Type the value, like 12345.67", "error");
     await run("update_value", { account_id: a.account_id, value_cents: cents }, (r) =>
       r.change_cents === 0 ? `${a.name} is already ${moneyText(cents)}` : `${a.name}: ${r.change_cents > 0 ? "up" : "down"} ${moneyText(Math.abs(r.change_cents))}`);
   };
