@@ -1,7 +1,7 @@
 {
   "id": "investments",
   "name": "Investments",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Investment accounts (TFSA, RRSP, FHSA, non-registered): what you put in and took out, what they're worth, growth, value over time, and contribution room. Update an account's value from your broker; the change is recorded against an equity account so budgets don't count it as saving.",
   "kinds": [
     "view",
@@ -16,7 +16,7 @@
   },
   "commands": {
     "overview": "{} -> accounts: each investment account with type, type_name, owner, before_cents (contributed before the records), contributed_cents and withdrawn_cents (money moved in and out), net_cents, value_cents, growth_cents, growth_pct, last_value_update; totals; candidates (asset accounts not added yet); history {months, value: {account_id: [month-end cents]}, total, net}; room: per owner, type and year, room_cents (entered), used_cents (that year's contributions, not counting transfers between that owner's accounts of the same type) and left_cents.",
-    "set_account": "{account_id, type?: \"tfsa\"|\"rrsp\"|\"fhsa\"|\"non_registered\"|\"other\", owner?: \"Noah\"|null, before_cents?} -> add an asset account as an investment, or change it. before_cents: contributions made before Nestegg's records start, so they aren't counted as growth.",
+    "set_account": "{account_id, type?: \"tfsa\"|\"rrsp\"|\"fhsa\"|\"non_registered\"|\"other\", owner?: \"Alex\"|null, before_cents?} -> add an asset account as an investment, or change it. before_cents: contributions made before Nestegg's records start, so they aren't counted as growth.",
     "remove_account": "{account_id} -> stop treating it as an investment. Nothing in the book changes.",
     "update_value": "{account_id, value_cents, date?: today} -> record the account's value from your broker: a transaction for the difference against the equity account \"Investment value changes\" (made if missing). Returns change_cents; nothing is recorded when it's already right.",
     "set_room": "{owner, type: \"tfsa\"|\"rrsp\"|\"fhsa\", year, room_cents | null} -> contribution room for a person, type and year, as the government reports it (CRA My Account); null removes it. Used room is that calendar year's contributions to that owner's accounts of that type."
