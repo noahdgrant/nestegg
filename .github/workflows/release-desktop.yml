@@ -1,0 +1,107 @@
+name: release desktop
+
+# Builds the desktop app (desktop/, Tauri) for Linux, macOS and Windows and attaches the installers
+# (and their SHA-256 sums) to a GitHub release. They are not signed: macOS needs right-click > Open
+# the first time, and Windows SmartScreen asks before the first run. release-please.yml calls this
+# when it makes a release; run it by hand with a tag to rebuild one. On a pull request that changes
+# the app or this file it only builds, and keeps the installers as workflow artifacts for 3 days.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to attach the installers to, e.g. v0.2.0
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the installers to, e.g. v0.2.0
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/release-desktop.yml
+      - desktop/**
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu runner, so the packages run on older systems too.
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, bundles: "deb,rpm,appimage" }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, bundles: "deb,rpm,appimage" }
+          - { target: aarch64-apple-darwin, os: macos-15, bundles: "dmg" }
+          - { target: x86_64-apple-darwin, os: macos-15, bundles: "dmg" }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, bundles: "msi,nsis" }
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+          key: ${{ matrix.target }}
+
+      - name: Install WebKitGTK and packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf rpm xdg-utils
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Build
+        working-directory: desktop
+        shell: bash
+        run: npx --yes @tauri-apps/cli@2 build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Collect the installers
+        id: collect
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir out
+          find "desktop/target/$TARGET/release/bundle" -maxdepth 2 -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) \
+            -exec cp {} out/ \;
+          cd out
+          for f in *; do
+            if command -v sha256sum > /dev/null; then sha256sum "$f" > "$f.sha256"; else shasum -a 256 "$f" > "$f.sha256"; fi
+          done
+          ls -l
+          test -n "$(ls)"
+
+      - name: Attach to the release
+        if: inputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" out/* --clobber
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.tag == ''
+        with:
+          name: nestegg-desktop-${{ matrix.target }}
+          path: out/*
+          retention-days: 3

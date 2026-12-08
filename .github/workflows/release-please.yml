@@ -4,7 +4,8 @@ name: release-please
 # worked out from the Conventional Commits on main since the last release (`feat` raises the minor
 # version, `fix` the patch; a `!` or a `BREAKING CHANGE:` footer the minor one while the version is
 # 0.x). Merging that pull request makes the tag vX.Y.Z and a GitHub release, builds the binaries
-# for it (release-binaries.yml) and publishes the crates to crates.io. Config:
+# and the desktop app's installers
+# for it (release-binaries.yml, release-desktop.yml) and publishes the crates to crates.io. Config:
 # release-please-config.json and .release-please-manifest.json.
 #
 # The repository secret CARGO_REGISTRY_TOKEN (a crates.io API token with publish-new and
@@ -80,13 +81,16 @@ jobs:
         if: steps.branch.outputs.exists == 'true'
         run: |
           cargo update --workspace
-          if git diff --quiet -- Cargo.lock; then
+          # The desktop app has its own workspace and lock file.
+          cargo update --manifest-path desktop/Cargo.toml \
+            nestegg-desktop nestegg-server nestegg-core nestegg-plugins nestegg-gnucash
+          if git diff --quiet -- Cargo.lock desktop/Cargo.lock; then
             echo "Cargo.lock is already up to date."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore: update Cargo.lock" -- Cargo.lock
+          git commit -m "chore: update Cargo.lock" -- Cargo.lock desktop/Cargo.lock
           git push origin "HEAD:$BRANCH"
           # The pushed lock must be one that `--locked` accepts.
           cargo metadata --locked --format-version 1 > /dev/null
@@ -96,6 +100,14 @@ jobs:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
     uses: ./.github/workflows/release-binaries.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
+
+  desktop:
+    name: Desktop app
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: ./.github/workflows/release-desktop.yml
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}
 
