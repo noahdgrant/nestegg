@@ -1,0 +1,43 @@
+{
+  "manifest_version": "0.3",
+  "name": "nestegg",
+  "display_name": "Nestegg",
+  "version": "0.0.0",
+  "description": "Ask about your spending, budgets and balances in Nestegg, and have Claude categorize or import transactions for you.",
+  "long_description": "Connects Claude to the Nestegg book on this computer, the same one the Nestegg app opens. Claude can read your accounts, transactions, budgets and goals, and make changes the way the app does: every change is checked, recorded as made by the agent, and can be undone from the app or by asking Claude. Anything Claude reads from your book is sent to Anthropic as part of the chat.",
+  "author": {
+    "name": "Nestegg contributors",
+    "url": "https://github.com/noahdgrant/nestegg"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/noahdgrant/nestegg"
+  },
+  "homepage": "https://github.com/noahdgrant/nestegg",
+  "support": "https://github.com/noahdgrant/nestegg/issues",
+  "icon": "icon.png",
+  "license": "MIT",
+  "keywords": ["finance", "budget", "household", "ledger"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/nestegg",
+    "mcp_config": {
+      "command": "${__dirname}/server/nestegg",
+      "args": ["mcp"]
+    }
+  },
+  "tools": [
+    { "name": "guide", "description": "How the book is laid out, with every action, plugin command and view." },
+    { "name": "query", "description": "Read-only SQL over the book's views." },
+    { "name": "balances", "description": "The balance of every account and category." },
+    { "name": "action", "description": "Change the book: accounts, transactions, categories and more." },
+    { "name": "run", "description": "Run a plugin command, such as the budget summary or approving imports." },
+    { "name": "import", "description": "Import a bank CSV into an account." },
+    { "name": "log", "description": "Recent changes, with who made them." },
+    { "name": "undo", "description": "Undo a request's changes." },
+    { "name": "backup", "description": "Back up the book now." }
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32"]
+  }
+}

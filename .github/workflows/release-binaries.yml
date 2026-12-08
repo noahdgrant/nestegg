@@ -1,7 +1,8 @@
 name: release binaries
 
 # Builds the `nestegg` binary for Linux, macOS and Windows and attaches the archives (and their
-# SHA-256 sums) to a GitHub release. release-please.yml calls this when it makes a release; run it
+# SHA-256 sums) to a GitHub release, along with the Claude Desktop extensions (.mcpb) for macOS
+# and Windows that run `nestegg mcp`. release-please.yml calls this when it makes a release; run it
 # by hand with a tag to rebuild one. On a pull request that changes this file it only builds, so
 # the matrix is checked before a release depends on it.
 
@@ -21,6 +22,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/release-binaries.yml
+      - packaging/mcpb/**
 
 permissions:
   contents: write
@@ -104,4 +106,61 @@ jobs:
         with:
           name: ${{ steps.package.outputs.archive }}
           path: ${{ steps.package.outputs.archive }}
+          retention-days: 3
+
+      # The bare binary, for the Claude Desktop extensions below.
+      - uses: actions/upload-artifact@v4
+        if: contains(matrix.target, 'apple') || contains(matrix.target, 'windows')
+        with:
+          name: bin-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/nestegg${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+          retention-days: 1
+
+  claude-extension:
+    name: Claude Desktop extensions
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bin-*
+
+      - name: Pack
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version=${TAG:-v0.0.0}
+          mkdir out
+          # One macOS extension for both Apple silicon and Intel Macs.
+          lipo -create -output nestegg-universal \
+            bin-aarch64-apple-darwin/nestegg bin-x86_64-apple-darwin/nestegg
+          lipo -info nestegg-universal
+          packaging/mcpb/pack.sh "$version" darwin nestegg-universal "out/Nestegg_${version#v}_claude_macos.mcpb"
+          packaging/mcpb/pack.sh "$version" win32 bin-x86_64-pc-windows-msvc/nestegg.exe "out/Nestegg_${version#v}_claude_windows_x64.mcpb"
+          cd out
+          for f in *.mcpb; do shasum -a 256 "$f" > "$f.sha256"; done
+          ls -l
+
+      - name: Attach to the release
+        if: inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" out/* --clobber
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.tag == ''
+        with:
+          name: nestegg-claude-extensions
+          path: out/*
           retention-days: 3

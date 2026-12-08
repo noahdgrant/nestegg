@@ -45,7 +45,7 @@ pub mod plugins;
 pub mod screenshot;
 pub mod settings;
 pub mod setup;
-pub use guide::{GuidePaths, guide, write_agent_files};
+pub use guide::{GuidePaths, chat_guide, guide, write_agent_files};
 pub use layout::install_default as install_default_layout;
 
 pub fn check_layout(config_dir: &Path) -> Result<(), String> {
