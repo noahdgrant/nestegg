@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
-    /// Book file. Defaults to ~/.local/share/nestegg/book.sqlite.
+    /// Book file. Defaults to settings.json's "book" (see `nestegg location`),
+    /// or ~/.local/share/nestegg/book.sqlite.
     #[arg(long, global = true, env = "NESTEGG_BOOK")]
     book: Option<PathBuf>,
 
@@ -181,6 +182,17 @@ enum Command {
     },
     /// List the kept backups, oldest first.
     Backups,
+    /// Show where the book is kept, or keep it in FOLDER from now on. FOLDER
+    /// without a book in it: the book and its backups move there. FOLDER with a
+    /// book already in it: Nestegg uses that book, and leaves the current one
+    /// where it is. Saved in settings.json as "book"; a running app follows.
+    Location {
+        /// A full path, such as ~/Documents/Nestegg.
+        folder: Option<String>,
+        /// Only say what would happen.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Replace the book with a backup. The backup is checked first, and the
     /// current book is backed up before it is replaced, so a restore can be
     /// undone by restoring that copy. Quit the app first.
@@ -246,23 +258,21 @@ fn skill_installed() -> bool {
 }
 
 fn home() -> Result<PathBuf> {
-    Ok(PathBuf::from(
-        std::env::var_os("HOME").context("HOME is not set; pass --book and --config")?,
-    ))
+    nestegg_server::paths::home()
 }
 
 impl Cli {
     fn book_path(&self) -> Result<PathBuf> {
         Ok(match &self.book {
             Some(p) => p.clone(),
-            None => home()?.join(".local/share/nestegg/book.sqlite"),
+            None => nestegg_server::location::book_path(&self.config_dir()?)?,
         })
     }
 
     fn config_dir(&self) -> Result<PathBuf> {
         Ok(match &self.config {
             Some(p) => p.clone(),
-            None => home()?.join(".config/nestegg"),
+            None => nestegg_server::paths::default_config_dir()?,
         })
     }
 
@@ -602,6 +612,25 @@ fn main() -> Result<()> {
             print(&json!({ "backup": written }))
         }
         Command::Backups => print(&backup::list(&backup::dir_for(&cli.book_path()?))?),
+        Command::Location { folder, dry_run } => {
+            use nestegg_server::location;
+            let current = cli.book_path()?;
+            let Some(folder) = folder else {
+                return print(&location::describe(&current)?);
+            };
+            if cli.book.is_some() {
+                anyhow::bail!(
+                    "--book or NESTEGG_BOOK picks the book for this command only; leave it out to move the book"
+                );
+            }
+            let plan = location::plan(&current, folder)?;
+            if *dry_run {
+                return print(&json!({ "plan": plan }));
+            }
+            let mut book = cli.open_book()?;
+            let out = location::carry_out(&plan, &mut book, &cli.config_dir()?)?;
+            print(&json!({ "plan": plan, "outcome": out }))
+        }
         Command::Restore { file } => {
             let book = cli.book_path()?;
             let safety = backup::restore(&book, file, &backup::dir_for(&book))

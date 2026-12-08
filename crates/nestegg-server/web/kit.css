@@ -158,6 +158,8 @@ body.shell { background: var(--bg); height: 100vh; display: flex; flex-direction
 .setup::backdrop { background: rgb(0 0 0 / 0.35); }
 .setup h2 { margin: 0 0 8px; font-size: 18px; }
 .setup p { margin: 0 0 12px; }
+.setup .setup-where { font-size: 13px; margin: 0; overflow-wrap: anywhere; }
+.setup .setup-where code { font-family: var(--mono); font-size: 12px; }
 .setup label { display: flex; margin-bottom: 12px; }
 .setup .setup-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .setup.wide { width: min(680px, calc(100vw - 32px)); }
@@ -200,6 +202,16 @@ body.shell { background: var(--bg); height: 100vh; display: flex; flex-direction
   justify-content: space-between; padding: 14px 0 8px;
 }
 .pane-head h2 { margin: 0; font-size: 18px; }
+.settings-section h3 { margin: 12px 0 4px; }
+.settings-section p { margin: 4px 0; }
+.location { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 12px 0; font-size: 14px; }
+.location dt { color: var(--muted); }
+.location dd { margin: 0; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.location-form .row { flex-wrap: nowrap; }
+.location-form input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; }
+.location-plan { margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2, transparent); }
+.location-plan p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.location-plan .row { gap: 8px; }
 .plugin-list { list-style: none; margin: 12px 0 0; padding: 0; }
 .plugin-list li { padding: 12px 0; border-top: 1px solid var(--border); }
 .plugin-top { display: flex; align-items: center; gap: 8px; }

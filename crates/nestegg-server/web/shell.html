@@ -13,6 +13,7 @@
       <span class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="22" height="22" aria-hidden="true" class="brand-mark"><defs><radialGradient id="nestegg-gold" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff4c2"/><stop offset=".3" stop-color="#f6c443"/><stop offset=".75" stop-color="#d39a17"/><stop offset="1" stop-color="#8f6106"/></radialGradient></defs><rect width="64" height="64" rx="14" fill="#2f6f4f"/><path d="M32 10C41 10 47 24 47 34C47 45 40 52 32 52C24 52 17 45 17 34C17 24 23 10 32 10Z" fill="url(#nestegg-gold)"/><ellipse cx="26" cy="22" rx="3" ry="6" transform="rotate(22 26 22)" fill="#fff" opacity=".6"/></svg><span id="brand">Nestegg</span></span>
       <nav id="nav" aria-label="Pages"></nav>
       <span class="spacer"></span>
+      <button id="settings-open" class="btn ghost" title="Choose where your book is kept">Settings</button>
       <button id="plugins-open" class="btn ghost" title="See installed plugins and turn them on or off">Plugins</button>
       <button id="undo" class="btn ghost" title="Undo the last change">Undo</button>
     </header>
@@ -30,6 +31,29 @@
       <p class="muted">Plugins make Nestegg's pages, importers and automatic sorting. A plugin
         that's off doesn't run or show its page; its files and data are kept.</p>
       <ul id="plugins-list" class="plugin-list"></ul>
+      </div>
+    </dialog>
+    <dialog id="settings-pane" class="pane" aria-labelledby="settings-title">
+      <div class="pane-body">
+      <header class="pane-head">
+        <h2 id="settings-title">Settings</h2>
+        <button type="button" class="btn ghost" id="settings-close" aria-label="Close">Close</button>
+      </header>
+      <section class="settings-section" aria-labelledby="location-title">
+        <h3 id="location-title">Where your book is kept</h3>
+        <p class="muted">Your book is one file holding all your accounts and transactions, with its
+          backups in a folder beside it. Choose a folder your computer's backup covers, such as
+          Documents.</p>
+        <dl class="location" id="location-now"></dl>
+        <form id="location-form" class="location-form">
+          <label for="location-folder">Folder</label>
+          <div class="row">
+            <input id="location-folder" type="text" autocomplete="off" spellcheck="false" required />
+            <button class="btn" type="submit">Check</button>
+          </div>
+        </form>
+        <div id="location-plan" class="location-plan" hidden></div>
+      </section>
       </div>
     </dialog>
     <div id="toasts" aria-live="polite"></div>

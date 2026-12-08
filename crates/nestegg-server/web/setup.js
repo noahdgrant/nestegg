@@ -171,6 +171,15 @@ async function postBytes(path, bytes) {
   return json;
 }
 
+/** "Your book is saved in …  Change": the folder can be chosen before
+ * anything goes in. */
+function bookWhere() {
+  const where = h("code", {}, "…");
+  api("/book/location").then((l) => (where.textContent = l.folder)).catch(() => where.parentElement?.remove());
+  return h("p", { class: "setup-where muted" }, "Your book is saved in ", where, ". ",
+    h("button", { type: "button", class: "btn ghost small", onclick: () => openSettings() }, "Change"));
+}
+
 const STEPS = {
   start: () => [
     h("h2", { id: "setup-title" }, "Welcome to Nestegg"),
@@ -189,6 +198,7 @@ const STEPS = {
       },
       h("strong", {}, "Look around first"),
       h("span", {}, "Explore with an empty book. This comes back next time you open Nestegg."))),
+    bookWhere(),
   ],
 
   currency: () => {

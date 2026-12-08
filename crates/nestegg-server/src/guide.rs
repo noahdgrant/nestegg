@@ -26,7 +26,7 @@ pub fn guide(host: &Host, paths: &GuidePaths) -> String {
 
 fn paths_section(p: &GuidePaths) -> String {
     format!(
-        "- Book: `{}` (`--book` or `NESTEGG_BOOK`)\n\
+        "- Book: `{}` (`--book` or `NESTEGG_BOOK` for one command; `nestegg location <folder>` moves it for good)\n\
          - Backups: `{}`\n\
          - Config folder: `{}` (`--config` or `NESTEGG_CONFIG`), holding `plugins/` and `layouts/`\n\
          - App: http://127.0.0.1:{}/ while `nestegg serve` runs",
