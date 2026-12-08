@@ -26,7 +26,7 @@ async function render() {
   const app = document.getElementById("app");
   const accountId = nestegg.state.get("account_id");
   if (accountId === undefined || accountId === null) {
-    app.replaceChildren(el("div", { class: "empty" }, "Pick an account on the left."));
+    app.replaceChildren(el("div", { class: "empty" }, "Pick an account on the left, or add one there."));
     return;
   }
   const id = sqlNumber(accountId);

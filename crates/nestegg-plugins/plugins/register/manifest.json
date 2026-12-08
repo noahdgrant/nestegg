@@ -1,7 +1,7 @@
 {
   "id": "register",
   "name": "Register",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Transactions for the selected account, with running balance, category changes and manual entry.",
   "kinds": ["view"],
   "ui": "index.html",

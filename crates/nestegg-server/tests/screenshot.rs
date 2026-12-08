@@ -51,9 +51,9 @@ async fn steps_drive_the_page_without_touching_the_real_book() {
         steps,
     };
 
-    // Create an account through the sidebar's form.
+    // Create an account through the sidebar's form, opened from the empty Accounts section.
     let steps = parse_steps(&json!([
-        {"click": "Add account or category"},
+        {"click": "Add a bank account"},
         {"fill": {"text": "Account name", "value": "Savings"}},
         {"click": "Add", "plugin": "accounts-sidebar"},
         {"shot": "added"}
