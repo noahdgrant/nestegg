@@ -52,7 +52,7 @@ function updateBox(a) {
 function settingsRow(a, o, owners) {
   const type = el("select", { "aria-label": `Type of ${a.name}` },
     Object.entries(o.types).map(([k, v]) => el("option", { value: k, selected: k === a.type }, v)));
-  const owner = el("input", { "aria-label": `Owner of ${a.name}`, placeholder: "Whose, e.g. Noah", value: a.owner ?? "", list: "owners" });
+  const owner = el("input", { "aria-label": `Owner of ${a.name}`, placeholder: "Whose, e.g. Alex", value: a.owner ?? "", list: "owners" });
   const before = el("input", {
     "aria-label": `Contributed to ${a.name} before your records`,
     placeholder: "0.00",
@@ -182,7 +182,7 @@ function roomCard(o, owners) {
       el("td", {}, el("button", { class: "btn ghost small", "aria-label": `Remove ${r.owner} ${r.type_name} ${r.year}`,
         onclick: () => run("set_room", { owner: r.owner, type: r.type, year: r.year, room_cents: null }) }, "×")));
   });
-  const owner = el("input", { "aria-label": "Whose room", placeholder: "Whose, e.g. Noah", list: "room-owners", value: owners[0] ?? "" });
+  const owner = el("input", { "aria-label": "Whose room", placeholder: "Whose, e.g. Alex", list: "room-owners", value: owners[0] ?? "" });
   const type = el("select", { "aria-label": "Room type" },
     ["tfsa", "rrsp", "fhsa"].map((t) => el("option", { value: t }, o.types[t])));
   const yr = el("input", { "aria-label": "Year", value: String(year), inputmode: "numeric", style: "width:80px" });

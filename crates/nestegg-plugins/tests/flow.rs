@@ -1425,7 +1425,7 @@ fn investments_track_contributions_value_growth_and_room() {
         inv(
             &mut host,
             "set_account",
-            json!({"account_id": a, "type": "tfsa", "owner": "Noah"}),
+            json!({"account_id": a, "type": "tfsa", "owner": "Alex"}),
         )
         .unwrap();
     }
@@ -1459,7 +1459,7 @@ fn investments_track_contributions_value_growth_and_room() {
     inv(
         &mut host,
         "set_room",
-        json!({"owner": "Noah", "type": "tfsa", "year": 2026, "room_cents": 700_000}),
+        json!({"owner": "Alex", "type": "tfsa", "year": 2026, "room_cents": 700_000}),
     )
     .unwrap();
     let o = inv(&mut host, "overview", json!({})).unwrap();
@@ -1500,7 +1500,7 @@ fn investments_track_contributions_value_growth_and_room() {
     let err = inv(
         &mut host,
         "set_room",
-        json!({"owner": "Noah", "type": "non_registered", "year": 2026, "room_cents": 1}),
+        json!({"owner": "Alex", "type": "non_registered", "year": 2026, "room_cents": 1}),
     )
     .unwrap_err();
     assert!(err.contains("room is for"), "{err}");
