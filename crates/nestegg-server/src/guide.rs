@@ -9,6 +9,7 @@ use nestegg_core::Action;
 use nestegg_plugins::Host;
 
 const TEMPLATE: &str = include_str!("../guide.md");
+const CHAT_TEMPLATE: &str = include_str!("../chat-guide.md");
 
 pub struct GuidePaths<'a> {
     pub book: &'a Path,
@@ -22,6 +23,58 @@ pub fn guide(host: &Host, paths: &GuidePaths) -> String {
         .replace("{{actions}}", &actions_section())
         .replace("{{views}}", &views_section(host))
         .replace("{{plugins}}", &plugins_section(host, paths.config_dir))
+}
+
+/// The guide for chat apps (Claude, ChatGPT) that reach Nestegg through its
+/// MCP server: tools instead of commands, and nothing about writing plugins,
+/// which needs file access those apps don't have.
+pub fn chat_guide(host: &Host, paths: &GuidePaths) -> String {
+    let chat_paths = format!(
+        "- Book: `{}`\n- Backups: `{}`\n- The app: http://127.0.0.1:{}/ while it runs",
+        paths.book.display(),
+        nestegg_core::backup::dir_for(paths.book).display(),
+        paths.port
+    );
+    CHAT_TEMPLATE
+        .replace("{{paths}}", &chat_paths)
+        .replace("{{actions}}", &chat_actions_section())
+        .replace("{{commands}}", &commands_section(host))
+        .replace("{{views}}", &views_section(host))
+}
+
+fn chat_actions_section() -> String {
+    let mut s = String::new();
+    for (name, about, example) in Action::EXAMPLES {
+        let _ = writeln!(
+            s,
+            "- `{name}`: {about}\n  `{{\"name\": \"{name}\", \"args\": {example}}}`"
+        );
+    }
+    s.trim_end().to_string()
+}
+
+fn commands_section(host: &Host) -> String {
+    let mut s = String::new();
+    for m in host.plugins() {
+        let mf = &m.manifest;
+        let commands = host.commands(&mf.id);
+        if commands.is_empty() {
+            continue;
+        }
+        let _ = writeln!(s, "- `{}` ({}):", mf.id, mf.name);
+        for c in &commands {
+            let about = mf
+                .commands
+                .get(c)
+                .map(String::as_str)
+                .unwrap_or("undocumented");
+            let _ = writeln!(s, "  - `{c}`: {about}");
+        }
+    }
+    if s.is_empty() {
+        s.push_str("None installed.");
+    }
+    s.trim_end().to_string()
 }
 
 fn paths_section(p: &GuidePaths) -> String {

@@ -43,6 +43,7 @@ Nestegg is a household finance app. A small core keeps the book (accounts, trans
 | `nestegg import-gnucash <file> [--dry-run]` | Import a GnuCash book (XML, compressed or not) into a new, empty book: accounts with their tree and currencies, transactions, cleared status, exchange rates. Checks every balance against GnuCash and saves nothing if one differs. One group, so one undo removes it. |
 | `nestegg update [--force <plugin>]` | Install new default plugins, update default plugins nobody edited, add new default pages, and list the edited default plugins it kept. Also runs when Nestegg starts. |
 | `nestegg serve` | Start the app at http://127.0.0.1:7420/. |
+| `nestegg mcp` | Serve Nestegg to chat apps (the Claude desktop app, ChatGPT) over MCP on stdin and stdout, as the `agent` actor. The Claude plugin runs this. |
 
 ## Actions
 

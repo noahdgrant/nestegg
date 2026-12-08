@@ -7,8 +7,9 @@ and you ask an AI agent to customize the rest: layouts, views, charts, classifie
   typed actions with an undo log, read-only query views. SQLite storage.
 - **Plugins (JavaScript, sandboxed):** everything else, including the CSV parser, the import review queue,
   the category classifier and budgeting. Installed by default, replaceable.
-- **Agent access:** Claude, Codex or another coding agent drives the `nestegg` CLI, taught by a skill
-  and a guide generated from your install. An MCP server for chat-only apps comes later.
+- **Agent access:** ask the Claude desktop app about your money through Nestegg's MCP server, or have
+  Claude Code, Codex or another coding agent drive the `nestegg` CLI, taught by a skill and a guide
+  generated from your install.
 
 Spec: https://claude.ai/artifact/NcNZBeLeSDdTc6YhTvpxUY
 
@@ -67,9 +68,32 @@ Working today (milestones 1 to 6):
 - Web UI (`nestegg serve`): pages built from `layouts/main.json`, each region a plugin's page in a
   sandboxed iframe. Editing a plugin or the layout reloads the browser; a broken layout keeps the last
   good one and shows the error. Changes made from the CLI show up in the open app within a second.
-- Agent access: `nestegg skill install`, `nestegg guide`, dry runs that include what plugins would do,
+- Agent access: `nestegg mcp` (an MCP server for the Claude desktop app and other chat apps, also
+  packed as a Claude plugin), `nestegg skill install`, `nestegg guide`, dry runs that include what plugins would do,
   `nestegg check` reporting plugin, layout and page-script errors (including errors pages hit in the
   app), and `nestegg screenshot <page>` so agents can see the pages they build.
+
+## Ask Claude about your money
+
+The Claude desktop app (macOS and Windows) can read your book and make changes for you: "how much
+did we spend on groceries this year?", "categorize last month's imports", "are we on budget?".
+
+1. Download `Nestegg_<version>_claude_plugin_macos.zip` or
+   `Nestegg_<version>_claude_plugin_windows_x64.zip` from the
+   [latest release](https://github.com/noahdgrant/nestegg/releases/latest).
+2. In Claude, open Settings > Plugins > Upload a plugin, and choose the zip.
+3. Start a new chat and ask away.
+
+It uses the same book as the Nestegg app. Claude's changes go through the same checks as yours,
+show up in the app right away, are recorded as made by `agent`, and can be undone from the app or by
+asking Claude to undo them. Anything Claude reads from your book is sent to Anthropic as part of
+the chat. Updates aren't automatic: upload the new version's plugin when you update Nestegg.
+
+Other chat apps that run local MCP servers, such as the ChatGPT desktop app, can use the `nestegg`
+command line: add a server whose command is `nestegg` with the argument `mcp`. The plugin and
+`nestegg mcp` offer read-only SQL, balances, core actions, plugin commands, CSV import, the change
+log, undo and backups, plus a [guide for chat apps](crates/nestegg-server/chat-guide.md) generated
+from your install. Changing plugins, pages or the layout still needs a coding agent (below).
 
 ## Let an agent change it
 
@@ -267,9 +291,10 @@ provides `suggestions` and the review queue uses it, so another classifier can b
 - `crates/nestegg-core`: ledger, import staging, plugin storage, actions, undo, views
 - `crates/nestegg-plugins`: plugin host (QuickJS sandbox, permissions, event delivery)
 - `crates/nestegg-server`: local web server, shell page and UI kit (`web/`), agent guide
-- `crates/nestegg-cli`: the `nestegg` binary (CLI and `serve`; MCP later)
+- `crates/nestegg-cli`: the `nestegg` binary (CLI, `serve` and the `mcp` server)
 - `crates/nestegg-gnucash`: the GnuCash import
 - `crates/nestegg-cli/skills/nestegg`: the agent skill
+- `packaging/claude-plugin`: the Claude plugin's manifest and skill, and the script that packs it around a `nestegg` binary
 - `crates/nestegg-plugins/plugins/`, `crates/nestegg-server/layouts/`: the default plugins and
   layout, built into the binary and copied into the config folder when missing
 

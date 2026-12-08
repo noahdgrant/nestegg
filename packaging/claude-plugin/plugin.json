@@ -1,0 +1,10 @@
+{
+  "name": "nestegg",
+  "version": "0.0.0",
+  "description": "Ask about your spending, budgets and balances in Nestegg, and have Claude categorize or import transactions for you.",
+  "author": { "name": "Nestegg contributors", "url": "https://github.com/noahdgrant/nestegg" },
+  "homepage": "https://github.com/noahdgrant/nestegg",
+  "repository": "https://github.com/noahdgrant/nestegg",
+  "license": "MIT",
+  "keywords": ["finance", "budget", "household", "ledger"]
+}

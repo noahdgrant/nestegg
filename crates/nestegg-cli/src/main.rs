@@ -1,3 +1,5 @@
+mod mcp;
+
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -207,6 +209,9 @@ enum Command {
         #[arg(long, short)]
         output: Option<PathBuf>,
     },
+    /// Serve Nestegg to chat apps (the Claude or ChatGPT desktop app) over the
+    /// Model Context Protocol on stdin and stdout. Changes are made as `agent`.
+    Mcp,
     /// Show recent changes, newest first.
     Log {
         #[arg(long, default_value_t = 20)]
@@ -590,6 +595,10 @@ fn main() -> Result<()> {
             };
             let undone = cli.open_book()?.undo(&cli.ctx(false), target)?;
             print(&json!({ "undone": undone }))
+        }
+        Command::Mcp => {
+            let stdin = std::io::stdin();
+            mcp::serve(&cli, stdin.lock(), std::io::stdout())
         }
         Command::Log { limit } => print(&cli.open_book()?.changes(*limit)?),
         Command::Backup { path } => {
