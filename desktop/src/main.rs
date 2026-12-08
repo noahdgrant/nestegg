@@ -12,6 +12,20 @@ use anyhow::{Context, Result};
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 fn main() {
+    // Under WSL, WebKitGTK's Wayland window doesn't appear and its GPU
+    // renderer fails; X11 without DMA-BUF shows the window.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WSL_DISTRO_NAME").is_some() {
+        // SAFETY: nothing else runs yet; no other thread reads the environment.
+        unsafe {
+            if std::env::var_os("GDK_BACKEND").is_none() {
+                std::env::set_var("GDK_BACKEND", "x11");
+            }
+            if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+                std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+            }
+        }
+    }
     tauri::Builder::default()
         .setup(|app| {
             let window =
