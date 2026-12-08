@@ -5,7 +5,7 @@
 
 Nestegg is a household finance app that runs on your own computer. Import what your bank lets you
 download, see where the money went, budget each month, and track savings goals and investments.
-Your book stays in one file on your computer, with every change undoable. You can ask Claude about
+Your book stays in one file on your computer, with every change undoable. You can ask AI agents about
 your money, and have an AI coding agent reshape the app to fit how your household works.
 
 ![The Budget page: last month's income against every spending category, saving and investing line, with budget and actual side by side](docs/assets/budget.png)
@@ -31,8 +31,9 @@ you over from GnuCash. The [install guide](docs/install.md) has every download a
   book by itself.
 - **Handles other currencies** for accounts that hold them, with totals in your book's currency.
 - **Moves you from GnuCash**, checking every balance before it saves anything.
-- **Works with Claude.** A Claude plugin lets the Claude desktop app answer questions about your
-  money and make changes you can undo.
+- **Works with AI agents.** Chat apps that support MCP, such as the Claude and ChatGPT desktop
+  apps, can answer questions about your money and make changes you can undo. Claude has a
+  ready-made plugin.
 - **Changes to fit you.** Every page is a plugin, and a coding agent such as Claude Code or Codex
   can add or change them for you, taught by a guide Nestegg generates from your install.
 - **Exports** to CSV, or to a journal that hledger and ledger-cli read.
@@ -53,7 +54,7 @@ you over from GnuCash. The [install guide](docs/install.md) has every download a
 flowchart LR
     A[Desktop app or browser] --> S[Nestegg]
     T[nestegg command line] --> S
-    C[Claude, through the plugin] --> S
+    C[AI agents, through MCP] --> S
     S --> B[(Your book: one SQLite file)]
     P[Plugins: import, budget, pages...] <--> S
 ```
@@ -69,7 +70,7 @@ through the core's checked actions. The pages you see are plugins too.
 | Install Nestegg | [Install guide](docs/install.md) |
 | Learn the app, back up your book or choose where it's kept | [Using Nestegg](docs/using.md) |
 | Bring your GnuCash book | [Moving from GnuCash](docs/gnucash.md) |
-| Ask Claude about your money | [Ask Claude about your money](docs/claude.md) |
+| Ask an AI agent about your money | [Ask AI agents about your money](docs/ai.md) |
 | Have a coding agent change the app | [Customize it with a coding agent](docs/agents.md) |
 | Script Nestegg from a terminal | [The command line](docs/command-line.md) |
 | Write a plugin yourself | [Writing a plugin](docs/plugins.md) |
