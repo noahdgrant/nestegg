@@ -1,7 +1,7 @@
 {
   "id": "accounts-sidebar",
   "name": "Accounts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Account list with balances. Pick an account to see its transactions in the register.",
   "kinds": ["view"],
   "ui": "index.html",

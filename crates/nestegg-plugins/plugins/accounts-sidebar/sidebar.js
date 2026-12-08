@@ -20,6 +20,12 @@ try {
   folded = new Set(JSON.parse(localStorage.getItem(FOLDED_KEY) || "[]"));
 } catch {}
 let showUnused = false;
+// The add form is shut until asked for; `adding` is the kind it opens with.
+let adding = null;
+function startAdding(kind) {
+  adding = kind;
+  render();
+}
 
 function toggleFold(id) {
   folded.has(id) ? folded.delete(id) : folded.add(id);
@@ -141,7 +147,18 @@ async function render() {
     if (g.collapsed) {
       return el("details", { open: openSections.has(g.kind), ontoggle: (e) => remember(g.kind, e.target.open) }, el("summary", {}, head), list);
     }
-    return el("section", {}, head, items.length ? list : el("p", { class: "muted" }, "None yet."));
+    if (items.length) return el("section", {}, head, list);
+    return el(
+      "section",
+      {},
+      head,
+      el(
+        "div",
+        { class: "row" },
+        el("span", { class: "muted" }, "None yet."),
+        el("button", { class: "btn small", onclick: () => startAdding(g.kind) }, g.kind === "asset" ? "Add a bank account" : "Add a card or loan"),
+      ),
+    );
   });
   const more =
     unused || showUnused
@@ -161,6 +178,9 @@ function remember(kind, open) {
 }
 
 function addForm() {
+  if (adding === null) {
+    return el("button", { class: "btn", style: "align-self:flex-start", onclick: () => startAdding("asset") }, "+ Add account or category");
+  }
   const name = el("input", { placeholder: "Name", required: true, "aria-label": "Account name" });
   const kind = el(
     "select",
@@ -170,6 +190,7 @@ function addForm() {
     el("option", { value: "expense" }, "Spending category"),
     el("option", { value: "income" }, "Income category"),
   );
+  kind.value = adding;
   const currency = el("input", {
     "aria-label": "Currency",
     placeholder: nestegg.currency(),
@@ -187,6 +208,7 @@ function addForm() {
         try {
           const code = currency.value.trim().toUpperCase();
           await nestegg.action("account.create", { name: name.value, kind: kind.value, currency: code || null });
+          adding = null;
           nestegg.toast(`Added ${name.value}`);
         } catch (err) {
           nestegg.toast(err.message, "error");
@@ -194,9 +216,17 @@ function addForm() {
       },
     },
     name,
-    el("div", { class: "row" }, kind, currency, el("button", { class: "btn primary", type: "submit" }, "Add")),
+    el(
+      "div",
+      { class: "row" },
+      kind,
+      currency,
+      el("button", { class: "btn primary", type: "submit" }, "Add"),
+      el("button", { class: "btn ghost", type: "button", onclick: () => ((adding = null), render()) }, "Cancel"),
+    ),
   );
-  return el("details", {}, el("summary", { class: "muted" }, "Add account or category"), form);
+  setTimeout(() => name.focus());
+  return el("section", {}, el("h3", {}, "Add account or category"), form);
 }
 
 nestegg.ready.then(render);
