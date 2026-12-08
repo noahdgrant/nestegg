@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Nestegg</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; text-align: center; padding: 16px; box-sizing: border-box; }
+    pre { white-space: pre-wrap; text-align: left; max-width: 60em; }
+  </style>
+</head>
+<body>
+  <main id="main"><p>Opening your book…</p></main>
+  <script>
+    // The app comes back here with the reason in the fragment when the server
+    // can't start.
+    if (location.hash.length > 1) {
+      const main = document.getElementById("main");
+      const h = document.createElement("h2");
+      h.textContent = "Nestegg could not start";
+      const pre = document.createElement("pre");
+      pre.textContent = decodeURIComponent(location.hash.slice(1));
+      main.replaceChildren(h, pre);
+    }
+  </script>
+</body>
+</html>

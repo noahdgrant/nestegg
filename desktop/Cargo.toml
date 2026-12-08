@@ -1,0 +1,26 @@
+[package]
+name = "nestegg-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Nestegg as a desktop app: the local web app in its own window"
+repository = "https://github.com/noahdgrant/nestegg"
+publish = false
+
+# Its own workspace: Tauri needs system libraries (WebKitGTK on Linux) that the
+# rest of Nestegg doesn't, so `cargo build` and `cargo test` at the top level
+# leave it out. Build it with `cargo tauri build` in this folder.
+[workspace]
+
+[[bin]]
+name = "nestegg-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8.0", features = [] }
+
+[dependencies]
+anyhow = "1.0.105"
+nestegg-server = { path = "../crates/nestegg-server" }
+tauri = { version = "2.13.0", features = [] }
+tokio = { version = "1.54.1", features = ["net"] }

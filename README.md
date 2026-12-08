@@ -111,6 +111,30 @@ to be saved as XML first (File > Save As).
 
 ## Install
 
+### Desktop app
+
+Download the installer for your computer from the
+[latest release](https://github.com/noahdgrant/nestegg/releases/latest) and open it like any other
+app. It uses the same book and settings as the `nestegg` command line, so you can use both.
+
+| Computer | Installer |
+| --- | --- |
+| Linux (x86-64) | `Nestegg_<version>_amd64.deb`, `Nestegg-<version>-1.x86_64.rpm` or `Nestegg_<version>_amd64.AppImage` |
+| Linux (ARM64) | `Nestegg_<version>_arm64.deb`, `Nestegg-<version>-1.aarch64.rpm` or `Nestegg_<version>_aarch64.AppImage` |
+| Mac with Apple silicon | `Nestegg_<version>_aarch64.dmg` |
+| Mac with an Intel chip | `Nestegg_<version>_x64.dmg` |
+| Windows | `Nestegg_<version>_x64-setup.exe` or `Nestegg_<version>_x64_en-US.msi` |
+
+The installers aren't signed. On a Mac, open the app the first time with right-click (or
+Control-click) > Open, and confirm. If macOS says the app is damaged, run
+`xattr -dr com.apple.quarantine /Applications/Nestegg.app` once. On Windows, SmartScreen may warn;
+choose More info > Run anyway. Each installer has a `.sha256` file to check it against.
+
+To build it yourself, install [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/)
+and run `cargo tauri build` in `desktop/`.
+
+### Command line
+
 Download the archive for your computer from the
 [latest release](https://github.com/noahdgrant/nestegg/releases/latest), unpack it, and put
 `nestegg` (`nestegg.exe` on Windows) somewhere on your `PATH`:

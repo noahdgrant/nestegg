@@ -17,10 +17,15 @@ pub fn home() -> Result<PathBuf> {
 
 /// `~/.local/share/nestegg/book.sqlite`
 pub fn default_book() -> Result<PathBuf> {
-    Ok(home()?.join(".local/share/nestegg/book.sqlite"))
+    // Joined part by part, so Windows paths use \ throughout.
+    Ok(home()?
+        .join(".local")
+        .join("share")
+        .join("nestegg")
+        .join("book.sqlite"))
 }
 
 /// `~/.config/nestegg`, holding plugins/, layouts/ and settings.json.
 pub fn default_config_dir() -> Result<PathBuf> {
-    Ok(home()?.join(".config/nestegg"))
+    Ok(home()?.join(".config").join("nestegg"))
 }
