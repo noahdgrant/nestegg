@@ -32,6 +32,10 @@ Working today (milestones 1 to 6):
   schema upgrade, keeping the newest 10 (`backups_kept` in `settings.json`; 0 turns them off).
   `nestegg backup [path]`, `nestegg backups` and `nestegg restore <file>`; a restore checks the
   file and backs up the current book first.
+- The book lives in `~/.local/share/nestegg/book.sqlite` unless you choose a folder: Settings in the
+  app, or `nestegg location ~/Documents/Nestegg`. The book and its backups move there; a folder
+  that already holds a book switches to that one. Saved as `book` in `settings.json`, which the
+  command line, `nestegg serve` and the desktop app all follow.
 - Export: `nestegg export --format csv` (one row per posting) or `--format ledger` (a journal
   hledger and ledger-cli read, with account types, exchange rates and other currencies; CI checks
   hledger loads it with the same balances).

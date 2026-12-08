@@ -391,3 +391,93 @@ document.getElementById("plugins-pane").addEventListener("click", (ev) => {
   // A click on the backdrop lands on the dialog itself.
   if (ev.target === ev.currentTarget) ev.currentTarget.close();
 });
+
+// ---- Settings pane: where the book is kept ----------------------------------
+
+function locationRow(label, value) {
+  return [
+    Object.assign(document.createElement("dt"), { textContent: label }),
+    Object.assign(document.createElement("dd"), { textContent: value }),
+  ];
+}
+
+function showLocation(loc) {
+  document.getElementById("location-now").replaceChildren(
+    ...locationRow("Book", loc.book),
+    ...locationRow("Backups", loc.backups),
+  );
+  document.getElementById("location-folder").value = loc.folder;
+}
+
+async function refreshSettingsPane() {
+  document.getElementById("location-plan").hidden = true;
+  try {
+    showLocation(await api("/book/location"));
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function planCard(plan, folder) {
+  const box = document.getElementById("location-plan");
+  const text = (t) => Object.assign(document.createElement("p"), { textContent: t });
+  const button = (label, cls, onclick) => Object.assign(document.createElement("button"), { type: "button", className: `btn ${cls}`, textContent: label, onclick });
+  const cancel = button("Cancel", "ghost", () => (box.hidden = true));
+  if (plan.plan === "same") {
+    box.replaceChildren(text("Your book is already kept there."));
+  } else if (plan.plan === "move") {
+    box.replaceChildren(
+      text(`Your book and its backups move to ${plan.to}. Nothing is lost: Nestegg copies the book, checks the copy opens, and only then removes the old file.`),
+      text("Close Nestegg in any other window or computer that uses this book first."),
+      Object.assign(document.createElement("div"), { className: "row" }),
+    );
+    box.lastChild.append(button("Move my book", "primary", () => relocate(folder)), cancel);
+  } else {
+    box.replaceChildren(
+      text(`${plan.book} is already a Nestegg book. Nestegg will use that book from now on; the one you have open now stays where it is.`),
+      Object.assign(document.createElement("div"), { className: "row" }),
+    );
+    box.lastChild.append(button("Use that book", "primary", () => relocate(folder)), cancel);
+  }
+  box.hidden = false;
+}
+
+async function relocate(folder) {
+  const box = document.getElementById("location-plan");
+  for (const b of box.querySelectorAll("button")) b.disabled = true;
+  try {
+    const out = await api("/book/location", { folder });
+    showLocation(out.location);
+    box.hidden = true;
+    const left = out.outcome.left_behind || [];
+    if (left.length) toast(`Your book is now in ${out.location.folder}, but these couldn't be removed from the old place: ${left.join(", ")}`, "info");
+    else toast(out.plan.plan === "move" ? `Your book is now in ${out.location.folder}` : `Now using the book in ${out.location.folder}`, "info");
+    await load();
+    // The welcome shows where the book is, and doesn't apply to a book that
+    // already has accounts.
+    await recheckSetup();
+    if (setupStep === "start" && document.getElementById("setup").open) showSetup("start");
+  } catch (e) {
+    toast(e.message);
+    for (const b of box.querySelectorAll("button")) b.disabled = false;
+  }
+}
+
+document.getElementById("location-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const folder = document.getElementById("location-folder").value;
+  try {
+    planCard((await api("/book/location", { folder, dry_run: true })).plan, folder);
+  } catch (e) {
+    toast(e.message);
+  }
+});
+async function openSettings() {
+  document.getElementById("settings-pane").showModal();
+  await refreshSettingsPane();
+}
+document.getElementById("settings-open").addEventListener("click", openSettings);
+document.getElementById("settings-close").addEventListener("click", () => document.getElementById("settings-pane").close());
+document.getElementById("settings-pane").addEventListener("click", (ev) => {
+  if (ev.target === ev.currentTarget) ev.currentTarget.close();
+});

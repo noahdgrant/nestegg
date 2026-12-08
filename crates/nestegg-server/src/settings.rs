@@ -54,6 +54,35 @@ pub fn backups_kept(config_dir: &Path) -> Result<usize> {
     }
 }
 
+/// The book file, when settings.json picks one: `{"book": "/path/to/book.sqlite"}`.
+pub fn book(config_dir: &Path) -> Result<Option<std::path::PathBuf>> {
+    match read(config_dir)?.get("book") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if !s.trim().is_empty() => {
+            let p = std::path::PathBuf::from(s);
+            if !p.is_absolute() {
+                bail!("{FILE}: book must be a full path, got {s}");
+            }
+            Ok(Some(p))
+        }
+        Some(other) => bail!("{FILE}: book must be the path of the book file, got {other}"),
+    }
+}
+
+/// Keep the book at `path` from now on; the default place clears the setting.
+pub fn set_book(config_dir: &Path, path: &Path) -> Result<()> {
+    let mut s = read(config_dir)?;
+    if crate::paths::default_book().is_ok_and(|d| d == path) {
+        s.remove("book");
+    } else {
+        let text = path
+            .to_str()
+            .context("the book's path must be valid UTF-8")?;
+        s.insert("book".into(), Value::String(text.into()));
+    }
+    write(config_dir, &s)
+}
+
 /// Plugins that are installed but turned off: `{"disabled_plugins": ["id"]}`.
 pub fn disabled_plugins(config_dir: &Path) -> Result<BTreeSet<String>> {
     match read(config_dir)?.get("disabled_plugins") {

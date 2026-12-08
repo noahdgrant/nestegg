@@ -13,6 +13,7 @@
 mod assets;
 pub mod backups;
 mod layout;
+pub mod location;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -39,6 +40,7 @@ pub mod defaults;
 /// A missing layout is fine; the default is used.
 mod guide;
 pub mod page_errors;
+pub mod paths;
 pub mod plugins;
 pub mod screenshot;
 pub mod settings;
@@ -94,7 +96,8 @@ struct AppState {
     token: Arc<str>,
     port: u16,
     events: broadcast::Sender<String>,
-    book: Arc<Path>,
+    /// The book in use; it changes when the book is moved (see location.rs).
+    book: Arc<Mutex<PathBuf>>,
     config_dir: Arc<Path>,
     layout: Arc<Mutex<layout::LayoutState>>,
 }
@@ -113,13 +116,68 @@ impl AppState {
             .await
     }
 
+    fn book_path(&self) -> PathBuf {
+        self.book.lock().unwrap().clone()
+    }
+
+    /// Carry out a book location plan on the host thread: copy or open the
+    /// book there and load the plugins against it.
+    async fn relocate(&self, plan: location::Plan) -> Result<location::Outcome, String> {
+        let dir = self.plugins_dir();
+        let config_dir = self.config_dir.to_path_buf();
+        let off = settings::disabled_plugins(&self.config_dir).map_err(|e| e.to_string())?;
+        let out = self
+            .host
+            .run(move |h| {
+                let mut holder = HostHolder {
+                    host: h,
+                    plugins_dir: dir,
+                    off,
+                };
+                location::carry_out(&plan, &mut holder, &config_dir).map_err(|e| format!("{e:#}"))
+            })
+            .await?;
+        *self.book.lock().unwrap() = out.book.clone();
+        self.write_guide().await;
+        self.notify("reload");
+        Ok(out)
+    }
+
+    /// Follow settings.json when its book changed elsewhere: by hand, or by
+    /// another Nestegg moving the book.
+    async fn follow_book_setting(&self) {
+        let Ok(wanted) = location::book_path(&self.config_dir) else {
+            return;
+        };
+        if wanted == self.book_path() {
+            return;
+        }
+        if !wanted.exists() {
+            eprintln!(
+                "settings.json picks the book {}, which doesn't exist; still using {}",
+                wanted.display(),
+                self.book_path().display()
+            );
+            return;
+        }
+        match self
+            .relocate(location::Plan::Open {
+                book: wanted.clone(),
+            })
+            .await
+        {
+            Ok(_) => eprintln!("Now using the book {}", wanted.display()),
+            Err(e) => eprintln!("switching to the book {} failed: {e}", wanted.display()),
+        }
+    }
+
     fn notify(&self, kind: &str) {
         let _ = self.events.send(json!({ "type": kind }).to_string());
     }
 
     /// Regenerate AGENTS.md in the config folder from the loaded plugins.
     async fn write_guide(&self) {
-        let (book, config_dir, port) = (self.book.clone(), self.config_dir.clone(), self.port);
+        let (book, config_dir, port) = (self.book_path(), self.config_dir.clone(), self.port);
         let text = self
             .host
             .run(move |h| {
@@ -185,7 +243,7 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
         token: token.into(),
         port: cfg.port,
         events,
-        book: cfg.book.clone().into(),
+        book: Arc::new(Mutex::new(cfg.book.clone())),
         config_dir: cfg.config_dir.clone().into(),
         layout: Arc::new(Mutex::new(layout::LayoutState::load(&cfg.config_dir))),
     };
@@ -197,6 +255,7 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
         .route("/events", get(api_events))
         .route("/undo", post(api_undo))
         .route("/book/currency", post(api_book_currency))
+        .route("/book/location", get(api_book_location).post(api_book_move))
         .route("/setup/accounts", post(api_setup_accounts))
         .route(
             "/setup/gnucash",
@@ -228,6 +287,23 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
 
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+/// The plugin host as a book holder: a new book gets the plugins loaded again.
+struct HostHolder<'a> {
+    host: &'a mut Host,
+    plugins_dir: PathBuf,
+    off: std::collections::BTreeSet<String>,
+}
+
+impl location::Holder for HostHolder<'_> {
+    fn copy_to(&self, dest: &Path) -> Result<()> {
+        Ok(nestegg_core::backup::write_to(&self.host.book(), dest)?)
+    }
+    fn replace(&mut self, new: nestegg_core::Book) -> Result<()> {
+        *self.host = Host::load(new, &self.plugins_dir, &self.off)?;
+        Ok(())
+    }
 }
 
 /// How often the host checks whether another process changed the book.
@@ -310,6 +386,7 @@ fn watch_config(state: AppState) -> Result<notify::RecommendedWatcher> {
             // Editors write files in several steps; wait for them to settle.
             tokio::time::sleep(Duration::from_millis(250)).await;
             while rx.try_recv().is_ok() {}
+            state.follow_book_setting().await;
             if let Err(e) = state.reload_plugins().await {
                 eprintln!("reloading plugins failed: {e}");
             }
@@ -576,6 +653,32 @@ async fn api_book_currency(State(s): State<AppState>, Json(b): Json<CurrencyBody
     Ok(Json(out))
 }
 
+async fn api_book_location(State(s): State<AppState>) -> ApiResult {
+    Ok(Json(json!(
+        location::describe(&s.book_path()).map_err(bad)?
+    )))
+}
+
+#[derive(Deserialize)]
+struct BookMoveBody {
+    folder: String,
+    /// Only say what choosing the folder would do.
+    #[serde(default)]
+    dry_run: bool,
+}
+
+async fn api_book_move(State(s): State<AppState>, Json(b): Json<BookMoveBody>) -> ApiResult {
+    let plan = location::plan(&s.book_path(), &b.folder).map_err(|e| bad(format!("{e:#}")))?;
+    if b.dry_run {
+        return Ok(Json(json!({ "plan": plan })));
+    }
+    let out = s.relocate(plan.clone()).await.map_err(bad)?;
+    let here = location::describe(&out.book).map_err(bad)?;
+    Ok(Json(
+        json!({ "plan": plan, "outcome": out, "location": here }),
+    ))
+}
+
 #[derive(Deserialize)]
 struct SetupAccountsBody {
     accounts: Vec<setup::NewAccount>,
@@ -726,7 +829,7 @@ async fn api_page_error(
         return Err(bad(format!("no plugin '{id}'")));
     }
     eprintln!("page error in {id}: {}", b.message);
-    page_errors::record(&s.book, &id, &b.message).map_err(bad)?;
+    page_errors::record(&s.book_path(), &id, &b.message).map_err(bad)?;
     Ok(Json(json!(null)))
 }
 
