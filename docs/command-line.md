@@ -45,7 +45,7 @@ form a transaction's amount is from the account's side: negative is money out.
 | `nestegg import-gnucash <file>` | Import a GnuCash book (see [Moving from GnuCash](gnucash.md)). |
 | `nestegg plugins [on\|off <id>]`, `nestegg check`, `nestegg update` | Manage plugins. |
 | `nestegg guide`, `nestegg skill install`, `nestegg screenshot <page>` | For coding agents (see [Customize it with a coding agent](agents.md)). |
-| `nestegg mcp` | Serve chat apps such as Claude (see [Ask Claude about your money](claude.md)). |
+| `nestegg mcp` | Serve AI chat apps over MCP (see [Ask AI agents about your money](ai.md)). |
 
 `--dry-run` on `action`, `import` and `run` shows what would happen, including what plugins would
 do, and saves nothing. `--book` and `--config` (or `NESTEGG_BOOK` and `NESTEGG_CONFIG`) pick another
