@@ -3,7 +3,7 @@ name = "nestegg-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Nestegg's local web server, UI kit and agent guide"
+description = "Nestegg's local web server, UI kit and agent guide. Internal to Nestegg, with no stable API; install the nestegg crate instead"
 repository.workspace = true
 categories = ["finance"]
 

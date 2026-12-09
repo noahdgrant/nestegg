@@ -3,7 +3,7 @@ name = "nestegg-plugins"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Nestegg's plugin host: sandboxed JavaScript plugins and the default plugins"
+description = "Nestegg's plugin host: sandboxed JavaScript plugins and the default plugins. Internal to Nestegg, with no stable API; install the nestegg crate instead"
 repository.workspace = true
 categories = ["finance"]
 
