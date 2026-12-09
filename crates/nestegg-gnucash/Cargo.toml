@@ -3,7 +3,7 @@ name = "nestegg-gnucash"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Imports GnuCash books into Nestegg"
+description = "Imports GnuCash books into Nestegg. Internal to Nestegg, with no stable API; install the nestegg crate instead"
 repository.workspace = true
 categories = ["finance"]
 
