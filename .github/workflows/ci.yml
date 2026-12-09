@@ -18,6 +18,8 @@ env:
 jobs:
   check:
     name: fmt, clippy, test
+    # release-please's PR only bumps versions; its title check is the only job worth running there.
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
