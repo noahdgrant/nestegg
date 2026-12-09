@@ -3,14 +3,14 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/noahdgrant/nestegg"
 
 # Crates in this workspace, at the workspace version (release-please bumps these).
 [workspace.dependencies]
-nestegg-core = { path = "crates/nestegg-core", version = "0.1.0" }
-nestegg-gnucash = { path = "crates/nestegg-gnucash", version = "0.1.0" }
-nestegg-plugins = { path = "crates/nestegg-plugins", version = "0.1.0" }
-nestegg-server = { path = "crates/nestegg-server", version = "0.1.0" }
+nestegg-core = { path = "crates/nestegg-core", version = "0.2.0" }
+nestegg-gnucash = { path = "crates/nestegg-gnucash", version = "0.2.0" }
+nestegg-plugins = { path = "crates/nestegg-plugins", version = "0.2.0" }
+nestegg-server = { path = "crates/nestegg-server", version = "0.2.0" }

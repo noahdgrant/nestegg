@@ -2220,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "nestegg-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -2231,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "nestegg-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "nestegg-server",
@@ -2242,7 +2242,7 @@ dependencies = [
 
 [[package]]
 name = "nestegg-gnucash"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2254,7 +2254,7 @@ dependencies = [
 
 [[package]]
 name = "nestegg-plugins"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nestegg-core",
  "rquickjs",
@@ -2265,7 +2265,7 @@ dependencies = [
 
 [[package]]
 name = "nestegg-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
