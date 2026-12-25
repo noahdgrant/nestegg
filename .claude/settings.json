@@ -1,0 +1,26 @@
+{
+  "env": {
+    "NESTEGG_BOOK": "/tmp/nestegg-dev/book.sqlite",
+    "NESTEGG_CONFIG": "/tmp/nestegg-dev/config"
+  },
+  "permissions": {
+    "deny": [
+      "Read(~/.local/share/nestegg/**)",
+      "Edit(~/.local/share/nestegg/**)",
+      "Read(~/.config/nestegg/**)",
+      "Edit(~/.config/nestegg/**)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "command -v ns >/dev/null 2>&1 && ns repository sync >/dev/null || true",
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}
