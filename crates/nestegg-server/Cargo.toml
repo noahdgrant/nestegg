@@ -23,4 +23,4 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "io-util"] }

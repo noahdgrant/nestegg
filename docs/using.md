@@ -84,7 +84,11 @@ turns them off.
 **Settings** in the app or `nestegg location ~/Documents/Nestegg`. The book and its backups move
 there; choosing a folder that already holds a book switches to that one. The app, the command line
 and `nestegg serve` all follow the setting. `NESTEGG_BOOK` and `NESTEGG_CONFIG` override it for one
-command.
+command, or for one run of the desktop app or `nestegg serve`. With `NESTEGG_BOOK` or `--book`, the
+app and `nestegg serve` stay on that book: they neither follow the setting nor move the book. With
+only `NESTEGG_CONFIG`, they use the book that folder's settings pick, or your usual book when they
+pick none, and can move it. The desktop app's window title says when the book or the settings are
+not your usual ones. An empty variable is an error.
 
 ## Export
 
