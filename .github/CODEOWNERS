@@ -1,0 +1,16 @@
+# What a person must approve: what decides that a change passes, and what a session acts on.
+# The last line that matches a path wins, and a line with no owner frees its paths.
+/.github/ @noahdgrant
+/.nightshift/ @noahdgrant
+.claude/ @noahdgrant
+/scripts/ @noahdgrant
+AGENTS.md @noahdgrant
+CLAUDE.md @noahdgrant
+REVIEW.md @noahdgrant
+CODEOWNERS @noahdgrant
+/docs/CODING_STANDARDS.md @noahdgrant
+/docs/agents/ @noahdgrant
+
+# What is released.
+/release-please-config.json @noahdgrant
+/.release-please-manifest.json @noahdgrant

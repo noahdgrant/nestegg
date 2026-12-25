@@ -1,0 +1,19 @@
+version = "0.19.0"
+# The harnesses that run the sessions: a list of harness names; only "claude" is supported.
+harness = ["claude"]
+# What ns set up here: "framework" for the checks, standards, pages and skills alone, or "factory" to also take units to a merged change; `ns init --factory` adds the factory.
+layer = "framework"
+
+[conventions]
+# Whether the title of each commit and change request is a Conventional Commit: true or false. `AGENTS.md` says what each convention asks, and the factory needs all of them.
+conventional_titles = true
+# Whether each change closes an issue: true or false.
+closes_issue = true
+# Whether a change request holds exactly one commit: true or false.
+one_commit = true
+
+[check]
+# Commands the checks need, which `ns doctor` runs with `--version`: a list of command names.
+# tools = ["cargo"]  # unset: no tool is checked
+# Seconds `ns doctor` waits for each tool's `--version`: a whole number above 0.
+tools_timeout_seconds = 30

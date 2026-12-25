@@ -20,20 +20,22 @@ their next start, and the version stops an older Nestegg from putting the old on
 
 ## Before you open a pull request
 
-CI runs these on every push and pull request:
+CI runs this on every push and pull request:
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test
+sh scripts/check.sh
 ```
 
-The desktop app (`desktop/`) has its own workspace; CI checks its formatting with
-`cargo fmt --check --manifest-path desktop/Cargo.toml`.
+It checks the formatting, runs clippy and runs the tests. Some tests need a program: the export test
+needs `hledger` and the screenshot tests need Chrome, Chromium or Edge. Without it they say so and
+are skipped; CI has both.
 
-## Commit messages
+## Issues and commits
 
-Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/)
+Open an issue first: each pull request closes one, holds one commit, and has the same title as that
+commit. End the commit's message and the pull request's description with `Closes #<number>`.
+
+Titles follow [Conventional Commits](https://www.conventionalcommits.org/)
 (`feat:`, `fix:`, `docs:`, `ci:` ...). release-please reads them to open a release pull request
 with the next version and changelog, and merging that pull request tags the release and builds
 the installers.
