@@ -482,6 +482,7 @@ fn main() -> Result<()> {
                 book: cli.book_path()?,
                 config_dir: cli.config_dir()?,
                 port: 0,
+                book_named: cli.book.is_some(),
             };
             let opts = Options {
                 page: page.clone(),
@@ -578,6 +579,7 @@ fn main() -> Result<()> {
                 book: cli.book_path()?,
                 config_dir: cli.config_dir()?,
                 port: *port,
+                book_named: cli.book.is_some(),
             };
             tokio::runtime::Runtime::new()?.block_on(nestegg_server::serve(cfg))
         }

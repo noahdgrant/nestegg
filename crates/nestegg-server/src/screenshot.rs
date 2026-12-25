@@ -154,6 +154,9 @@ pub async fn screenshot(cfg: Config, opts: Options) -> Result<Shot> {
     let server = tokio::spawn(crate::serve_on(
         Config {
             book: book.clone(),
+            // Never leave the copy for the person's own book, whatever
+            // changes in the config folder during the shot.
+            book_named: true,
             ..cfg
         },
         listener,

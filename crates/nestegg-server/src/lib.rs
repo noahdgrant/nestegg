@@ -65,6 +65,9 @@ pub struct Config {
     /// Holds `plugins/` and `layouts/`.
     pub config_dir: PathBuf,
     pub port: u16,
+    /// The book was named (`--book`, `NESTEGG_BOOK`), not taken from
+    /// settings.json: the server stays on it and refuses to move it.
+    pub book_named: bool,
 }
 
 type Job = Box<dyn FnOnce(&mut Host) + Send>;
@@ -99,6 +102,7 @@ struct AppState {
     /// The book in use; it changes when the book is moved (see location.rs).
     book: Arc<Mutex<PathBuf>>,
     config_dir: Arc<Path>,
+    book_named: bool,
     layout: Arc<Mutex<layout::LayoutState>>,
 }
 
@@ -146,6 +150,9 @@ impl AppState {
     /// Follow settings.json when its book changed elsewhere: by hand, or by
     /// another Nestegg moving the book.
     async fn follow_book_setting(&self) {
+        if self.book_named {
+            return;
+        }
         let Ok(wanted) = location::book_path(&self.config_dir) else {
             return;
         };
@@ -245,6 +252,7 @@ pub async fn serve_on(mut cfg: Config, listener: tokio::net::TcpListener) -> Res
         events,
         book: Arc::new(Mutex::new(cfg.book.clone())),
         config_dir: cfg.config_dir.clone().into(),
+        book_named: cfg.book_named,
         layout: Arc::new(Mutex::new(layout::LayoutState::load(&cfg.config_dir))),
     };
     state.write_guide().await;
@@ -653,6 +661,10 @@ async fn api_book_currency(State(s): State<AppState>, Json(b): Json<CurrencyBody
     Ok(Json(out))
 }
 
+/// Why a server on a named book won't move it; the command line says the same.
+pub const BOOK_NAMED: &str =
+    "--book or NESTEGG_BOOK picks the book for this run only; leave it out to move the book";
+
 async fn api_book_location(State(s): State<AppState>) -> ApiResult {
     Ok(Json(json!(
         location::describe(&s.book_path()).map_err(bad)?
@@ -668,6 +680,9 @@ struct BookMoveBody {
 }
 
 async fn api_book_move(State(s): State<AppState>, Json(b): Json<BookMoveBody>) -> ApiResult {
+    if s.book_named {
+        return Err(bad(BOOK_NAMED.to_string()));
+    }
     let plan = location::plan(&s.book_path(), &b.folder).map_err(|e| bad(format!("{e:#}")))?;
     if b.dry_run {
         return Ok(Json(json!({ "plan": plan })));

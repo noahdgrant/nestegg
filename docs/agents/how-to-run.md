@@ -10,7 +10,7 @@ Rust stable, with `rustfmt` and `clippy`. For all the tests, also `hledger` and 
 
 ## A scratch book, always
 
-Without these two variables every `nestegg` command uses the real book of whoever's computer it is. The desktop app ignores them: see its section. Run this in each new shell, before anything else:
+Without these two variables every `nestegg` command uses the real book of whoever's computer it is. The desktop app reads them too. Run this in each new shell, before anything else:
 
 ```sh
 mkdir -p /tmp/nestegg-dev
@@ -61,10 +61,9 @@ cargo test -p nestegg-core --test import reimporting_overlapping_file
 
 `desktop/` is a workspace of its own, which the checks only test the formatting of. Its workflow builds it on a pull request that changes it.
 
-It opens the real book, whatever the two variables say, and may upgrade it. Run it only with a home folder of its own, which it then uses for its book and settings:
+It reads `NESTEGG_BOOK` and `NESTEGG_CONFIG` like the command line, and its window title says when the book or the settings are not the usual ones. Without them it opens the real book and may upgrade it, so set them first (see "A scratch book, always"):
 
 ```sh
 cargo build --manifest-path desktop/Cargo.toml
-mkdir -p /tmp/nestegg-dev/home
-HOME=/tmp/nestegg-dev/home desktop/target/debug/nestegg-desktop
+desktop/target/debug/nestegg-desktop
 ```

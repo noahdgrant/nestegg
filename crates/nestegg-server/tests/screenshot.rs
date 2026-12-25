@@ -40,6 +40,7 @@ async fn steps_drive_the_page_without_touching_the_real_book() {
         book: dir.join("book.sqlite"),
         config_dir: dir.join("config"),
         port: 0,
+        book_named: false,
     };
     let opts = |steps| Options {
         page: Some("accounts".into()),
@@ -101,6 +102,7 @@ async fn screenshots_a_layout_page_when_a_browser_is_available() {
         book: dir.join("book.sqlite"),
         config_dir: dir.join("config"),
         port: 0,
+        book_named: false,
     };
     let opts = Options {
         page: Some("accounts".into()),
@@ -127,6 +129,7 @@ async fn screenshots_a_layout_page_when_a_browser_is_available() {
             book: dir.join("book.sqlite"),
             config_dir: dir.join("config"),
             port: 0,
+            book_named: false,
         },
         Options {
             page: Some("nope".into()),
@@ -199,6 +202,7 @@ async fn budget_and_spending_pages_render_with_data_and_after_a_change() {
         book: dir.join("book.sqlite"),
         config_dir: dir.join("config"),
         port: 0,
+        book_named: false,
     };
     let opts = |page: &str, steps| Options {
         page: Some(page.into()),

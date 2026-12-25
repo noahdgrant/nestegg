@@ -1,8 +1,9 @@
 //! Nestegg as a desktop app. It runs the same local server as `nestegg serve`
 //! on a free port of 127.0.0.1, for the same book and config folder as the
 //! command line (~/.config/nestegg, and the book its settings.json picks or
-//! ~/.local/share/nestegg/book.sqlite),
-//! and shows it in a window instead of a browser tab. Closing the window quits
+//! ~/.local/share/nestegg/book.sqlite), unless `NESTEGG_BOOK` or
+//! `NESTEGG_CONFIG` name another, as they do for the command line; the window
+//! title then says so. It shows the book in a window instead of a browser tab. Closing the window quits
 //! the app and stops the server.
 
 // No console window next to the app on Windows.
@@ -52,11 +53,17 @@ fn main() {
 /// Start the server, point the window at it, and keep serving until the app
 /// quits.
 async fn run_server(window: &tauri::WebviewWindow) -> Result<()> {
-    let config_dir = nestegg_server::paths::default_config_dir()?;
+    // The same choice as the command line; an empty variable is an error
+    // shown in the window, never the person's own book.
+    let chosen = nestegg_server::paths::Chosen::from_env(|name| std::env::var_os(name))?;
+    if let Some(notice) = chosen.notice() {
+        window.set_title(&format!("Nestegg \u{2014} {notice}"))?;
+    }
     let cfg = nestegg_server::Config {
-        book: nestegg_server::location::book_path(&config_dir)?,
-        config_dir,
+        book: chosen.book,
+        config_dir: chosen.config_dir,
         port: 0,
+        book_named: chosen.book_named,
     };
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
