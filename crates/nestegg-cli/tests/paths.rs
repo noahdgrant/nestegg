@@ -72,3 +72,87 @@ fn a_command_on_the_config_folder_does_not_read_which_book() {
     std::fs::write(dir.0.join("settings.json"), r#"{"book": "book.sqlite"}"#).unwrap();
     nestegg(None, &["--config", dir.0.to_str().unwrap(), "update"]);
 }
+
+/// A child process, ended when the test ends.
+struct Running(std::process::Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Run `nestegg serve` until it answers a request, which it does once it has
+/// written what it writes at the start.
+fn serve_until_ready(home: &Path, args: &[&str]) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nestegg"));
+    cmd.args(args).args(["serve", "--port", &port.to_string()]);
+    for name in ["USERPROFILE", "NESTEGG_BOOK", "NESTEGG_CONFIG"] {
+        cmd.env_remove(name);
+    }
+    cmd.env("HOME", home).stdout(std::process::Stdio::piped());
+    let mut server = Running(cmd.spawn().unwrap());
+
+    // The line is printed once the port is taken.
+    let mut line = String::new();
+    BufReader::new(server.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.contains("Nestegg is running"), "{line:?}");
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        s,
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut page = String::new();
+    s.read_to_string(&mut page).unwrap();
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+}
+
+#[test]
+fn a_run_on_a_named_book_leaves_the_usual_guide_alone() {
+    let dir = Scratch::new("usual-guide");
+    let agents = dir.0.join(".config").join("nestegg").join("AGENTS.md");
+    let usual = dir
+        .0
+        .join(".local")
+        .join("share")
+        .join("nestegg")
+        .join("book.sqlite");
+    let named = dir.0.join("named.sqlite");
+    let named = named.to_str().unwrap();
+
+    serve_until_ready(&dir.0, &[]);
+    let before = std::fs::read_to_string(&agents).unwrap();
+    assert!(before.contains(usual.to_str().unwrap()), "{before}");
+
+    serve_until_ready(&dir.0, &["--book", named]);
+    assert_eq!(std::fs::read_to_string(&agents).unwrap(), before);
+
+    // The guide printed is about the run it was asked in.
+    let printed = nestegg(Some(&dir.0), &["--book", named, "guide"]);
+    assert!(printed.contains(named), "{printed}");
+    assert_eq!(std::fs::read_to_string(&agents).unwrap(), before);
+}
+
+#[test]
+fn a_named_config_folder_gets_a_guide_to_the_named_book() {
+    let dir = Scratch::new("named-guide");
+    let config = dir.0.join("config");
+    let book = dir.0.join("named.sqlite");
+    let named = [
+        "--book",
+        book.to_str().unwrap(),
+        "--config",
+        config.to_str().unwrap(),
+    ];
+    serve_until_ready(&dir.0, &named);
+    let text = std::fs::read_to_string(config.join("AGENTS.md")).unwrap();
+    assert!(text.contains(book.to_str().unwrap()), "{text}");
+}

@@ -166,7 +166,8 @@ enum Command {
         force: Vec<String>,
     },
     /// Print the guide for agents: paths, actions, views, installed plugins, how
-    /// to write plugins and layouts. Also refreshes AGENTS.md in the config folder.
+    /// to write plugins and layouts. Also refreshes AGENTS.md in the config folder,
+    /// except in the usual folder when --book or NESTEGG_BOOK names the book.
     Guide,
     /// The agent skill that teaches Claude, Codex and similar agents to use
     /// Nestegg from any folder.
@@ -538,8 +539,10 @@ fn main() -> Result<()> {
                     port,
                 },
             );
-            nestegg_server::write_agent_files(&config_dir, &text)
-                .with_context(|| format!("writing AGENTS.md in {}", config_dir.display()))?;
+            if nestegg_server::paths::keeps_guide(&config_dir, cli.book.is_some()) {
+                nestegg_server::write_agent_files(&config_dir, &text)
+                    .with_context(|| format!("writing AGENTS.md in {}", config_dir.display()))?;
+            }
             print!("{text}");
             Ok(())
         }
