@@ -30,7 +30,8 @@ The skill teaches the agent to:
 
 The app also writes the guide to `~/.config/nestegg/AGENTS.md`, with a `CLAUDE.md` that includes
 it, for agents started in that folder. A run with `NESTEGG_BOOK` or `--book` leaves that guide as it
-is, so it keeps naming your usual book.
+is, so it keeps naming your usual book. When every run names its book, that folder gets no guide, and
+one that is already there is no longer refreshed.
 
 ## Screenshots
 

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{NaiveDate, Utc};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
@@ -110,13 +110,46 @@ enum Inverse {
 
 pub struct Book {
     conn: Connection,
+    /// The path it was opened by, made absolute, and the file that led to.
+    /// The path is not SQLite's own, which has symbolic links resolved and so
+    /// misses that a link was replaced. `None` when the path names no file,
+    /// as for a book in memory.
+    file: Option<(PathBuf, FileId)>,
+}
+
+/// Which file a path leads to, to notice that another took its place.
+#[cfg(unix)]
+type FileId = (u64, u64);
+/// Windows keeps a file that a program has open, so this only checks that it is
+/// there. A move then leaves the old file behind, and changes to it are still
+/// accepted but don't reach the moved book.
+#[cfg(not(unix))]
+type FileId = ();
+
+fn file_id(path: &Path) -> std::io::Result<FileId> {
+    let meta = std::fs::metadata(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        Ok(())
+    }
 }
 
 impl Book {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        Self::init(conn)
+        let mut book = Self::init(conn)?;
+        let path =
+            std::path::absolute(path).map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
+        book.file = file_id(&path).ok().map(|id| (path, id));
+        Ok(book)
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -141,12 +174,29 @@ impl Book {
     fn init(mut conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", true)?;
         schema::migrate(&mut conn)?;
-        Ok(Book { conn })
+        Ok(Book { conn, file: None })
+    }
+
+    /// Refuse a change once the book's file was moved, replaced or deleted.
+    /// SQLite would go on writing to the old file, and the change would be
+    /// lost when this book closes.
+    fn check_file(&self) -> Result<()> {
+        let Some((path, opened)) = &self.file else {
+            return Ok(());
+        };
+        match file_id(path) {
+            Ok(now) if now == *opened => Ok(()),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(Error::Io(format!("{}: {e}", path.display())))
+            }
+            _ => Err(Error::BookGone(path.display().to_string())),
+        }
     }
 
     // ---- actions -------------------------------------------------------
 
     pub fn apply(&mut self, ctx: &Ctx, action: Action) -> Result<Applied> {
+        self.check_file()?;
         let mut tx = self.conn.savepoint()?;
         let mut events = Vec::new();
         let (result, inverse) = exec(&tx, &action, &mut events)?;
@@ -243,6 +293,7 @@ impl Book {
     /// Undo restores the state recorded at the time of each change, so undoing
     /// an older change after later edits to the same record overwrites them.
     pub fn undo(&mut self, ctx: &Ctx, target: UndoTarget) -> Result<Vec<i64>> {
+        self.check_file()?;
         let tx = self.conn.savepoint()?;
         let ids = undo_targets(&tx, &target)?;
         if ids.is_empty() {

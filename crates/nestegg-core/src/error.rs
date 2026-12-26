@@ -22,6 +22,12 @@ pub enum Error {
     #[error("{0}")]
     Io(String),
 
+    #[error(
+        "the book {0} was moved, replaced or deleted while it was open, so this change was not saved; \
+         close this Nestegg and start it on the book where it is now"
+    )]
+    BookGone(String),
+
     #[error("nothing to undo")]
     NothingToUndo,
 }

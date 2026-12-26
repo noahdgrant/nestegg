@@ -85,10 +85,13 @@ turns them off.
 there; choosing a folder that already holds a book switches to that one. The app, the command line
 and `nestegg serve` all follow the setting. `NESTEGG_BOOK` and `NESTEGG_CONFIG` override it for one
 command, or for one run of the desktop app or `nestegg serve`. With `NESTEGG_BOOK` or `--book`, the
-app and `nestegg serve` stay on that book: they neither follow the setting nor move the book. With
-only `NESTEGG_CONFIG`, they use the book that folder's settings pick, or your usual book when they
-pick none, and can move it. The desktop app's window title says when the book or the settings are
-not your usual ones. An empty variable is an error.
+app and `nestegg serve` stay on that book: they neither follow the setting nor move the book. If
+another Nestegg moves it, they save no more changes and say so; start them again on the new place. On
+Windows the old file stays behind and keeps taking changes, which don't reach the moved book, so close
+every other Nestegg before you move it. With only `NESTEGG_CONFIG`, they use the book that
+folder's settings pick, or your usual book when they pick none, and can move it. The desktop app's
+window title says when the book or the settings are not your usual ones. An empty variable is an
+error.
 
 ## Export
 

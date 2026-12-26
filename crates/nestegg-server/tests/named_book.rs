@@ -174,6 +174,47 @@ async fn a_named_book_is_not_moved_from_settings() {
     r.task.abort();
 }
 
+async fn add_account(r: &Running, name: &str) -> (u16, String) {
+    let body = serde_json::json!({ "accounts": [{ "name": name, "kind": "asset" }] }).to_string();
+    http(r.port, "POST", "/api/setup/accounts", &r.token, &body).await
+}
+
+// Windows keeps a file that a program has open, so the book is never gone there.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_named_book_moved_elsewhere_takes_no_more_edits() {
+    let (dir, _mine, usual, config) = two_books("moved");
+    point_settings_at(&config, &usual);
+    let named = start(&usual, &dir.0.join("other-config"), true).await;
+    let (status, text) = add_account(&named, "Before").await;
+    assert_eq!(status, 200, "{text}");
+
+    let mover = start(&usual, &config, false).await;
+    let folder = dir.0.join("target");
+    let body = serde_json::json!({ "folder": folder }).to_string();
+    let (status, text) = http(
+        mover.port,
+        "POST",
+        "/api/book/location",
+        &mover.token,
+        &body,
+    )
+    .await;
+    assert_eq!(status, 200, "{text}");
+    assert!(!usual.exists());
+
+    let (status, text) = add_account(&named, "Lost").await;
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("this change was not saved"), "{text}");
+    assert!(text.contains(usual.to_str().unwrap()), "{text}");
+
+    // The server that moved the book still takes edits.
+    let (status, text) = add_account(&mover, "After").await;
+    assert_eq!(status, 200, "{text}");
+    named.task.abort();
+    mover.task.abort();
+}
+
 #[tokio::test]
 async fn a_book_not_named_follows_the_setting() {
     let (_dir, mine, usual, config) = two_books("follows");
