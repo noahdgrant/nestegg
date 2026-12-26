@@ -146,3 +146,63 @@ fn downgrade_to_v6(path: &Path) {
     )
     .unwrap();
 }
+
+// Windows keeps a file that a program has open, so the book is never gone there.
+#[cfg(unix)]
+#[test]
+fn an_open_book_whose_file_was_replaced_takes_no_changes() {
+    use nestegg_core::UndoTarget;
+    let dir = scratch("replaced");
+    let path = dir.join("book.sqlite");
+    let mut book = Book::open(&path).unwrap();
+    add_account(&mut book, "Checking");
+    let saved = backup::take(&book, &backup::dir_for(&path), None).unwrap();
+    backup::restore(&path, &saved, &backup::dir_for(&path)).unwrap();
+
+    let action: Action = serde_json::from_value(
+        json!({"action": "account.create", "name": "Savings", "kind": "asset"}),
+    )
+    .unwrap();
+    for err in [
+        book.apply(&Ctx::user(), action).unwrap_err(),
+        book.undo(&Ctx::user(), UndoTarget::Last).unwrap_err(),
+    ] {
+        let err = err.to_string();
+        assert!(err.contains("this change was not saved"), "{err}");
+    }
+
+    // Opened again, it is the restored book, and takes changes.
+    let mut book = Book::open(&path).unwrap();
+    add_account(&mut book, "Savings");
+    assert_eq!(account_names(&path), ["Checking", "Savings"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_book_opened_through_a_link_takes_no_changes_once_the_link_is_gone_or_replaced() {
+    let dir = scratch("link");
+    let real = dir.join("real.sqlite");
+    let link = dir.join("book.sqlite");
+    drop(Book::open(&real).unwrap());
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let mut book = Book::open(&link).unwrap();
+    add_account(&mut book, "Checking");
+    let saved = backup::take(&book, &backup::dir_for(&link), None).unwrap();
+
+    let refused = |book: &mut Book| {
+        let action = json!({"action": "account.create", "name": "Savings", "kind": "asset"});
+        let err = book
+            .apply(&Ctx::user(), serde_json::from_value(action).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(link.to_str().unwrap()), "{err}");
+        assert!(err.contains("this change was not saved"), "{err}");
+    };
+    // As a move leaves it: the link is removed and the file it led to stays.
+    std::fs::remove_file(&link).unwrap();
+    refused(&mut book);
+    // As a restore leaves it: a file of its own in the link's place.
+    backup::restore(&link, &saved, &backup::dir_for(&link)).unwrap();
+    refused(&mut book);
+    assert_eq!(account_names(&real), ["Checking"]);
+}
