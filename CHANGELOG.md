@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1](https://github.com/noahdgrant/nestegg/compare/v0.2.0...v0.2.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **core:** refuse a change to a book whose file was moved ([#71](https://github.com/noahdgrant/nestegg/issues/71)) ([e9f6a9e](https://github.com/noahdgrant/nestegg/commit/e9f6a9e9e20079d85481ee4c92d4b0003a448747)), closes [#65](https://github.com/noahdgrant/nestegg/issues/65)
+* **desktop,server:** keep to the book NESTEGG_BOOK or --book names ([#62](https://github.com/noahdgrant/nestegg/issues/62)) ([bb43d11](https://github.com/noahdgrant/nestegg/commit/bb43d11910e964544b67576ed995226c7ce17422)), closes [#61](https://github.com/noahdgrant/nestegg/issues/61) [#63](https://github.com/noahdgrant/nestegg/issues/63)
+* **server:** keep a named book out of the usual config folder's guide ([#70](https://github.com/noahdgrant/nestegg/issues/70)) ([78511b4](https://github.com/noahdgrant/nestegg/commit/78511b4ea1f56c73743e368f62936b667ecf0adc)), closes [#64](https://github.com/noahdgrant/nestegg/issues/64)
+
 ## [0.2.0](https://github.com/noahdgrant/nestegg/compare/v0.1.0...v0.2.0) (2026-12-09)
 
 
