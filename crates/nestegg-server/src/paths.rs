@@ -2,7 +2,7 @@
 //! command line and the desktop app both use these, so they share one book.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
@@ -31,6 +31,12 @@ pub fn default_book() -> Result<PathBuf> {
 /// `~/.config/nestegg`, holding plugins/, layouts/ and settings.json.
 pub fn default_config_dir() -> Result<PathBuf> {
     Ok(home()?.join(".config").join("nestegg"))
+}
+
+/// Whether a run writes its guide into `config_dir`. The usual folder's guide
+/// is about the usual book, so a run on a book that was named leaves it alone.
+pub fn keeps_guide(config_dir: &Path, book_named: bool) -> bool {
+    !(book_named && default_config_dir().is_ok_and(|usual| location::same_file(&usual, config_dir)))
 }
 
 /// The book and config folder the desktop app runs on, once `NESTEGG_BOOK` and

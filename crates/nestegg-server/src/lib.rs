@@ -182,8 +182,12 @@ impl AppState {
         let _ = self.events.send(json!({ "type": kind }).to_string());
     }
 
-    /// Regenerate AGENTS.md in the config folder from the loaded plugins.
+    /// Regenerate AGENTS.md in the config folder from the loaded plugins, if
+    /// this run keeps the guide there (see paths.rs).
     async fn write_guide(&self) {
+        if !paths::keeps_guide(&self.config_dir, self.book_named) {
+            return;
+        }
         let (book, config_dir, port) = (self.book_path(), self.config_dir.clone(), self.port);
         let text = self
             .host
