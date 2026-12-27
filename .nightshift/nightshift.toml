@@ -1,4 +1,4 @@
-version = "0.20.0"
+version = "0.20.1"
 # The harnesses that run the sessions: a list of harness names; only "claude" is supported.
 harness = ["claude"]
 # What ns set up here: "framework" for the checks, standards, pages and skills alone, or "factory" to also take units to a merged change; `ns init --factory` adds the factory.
@@ -25,3 +25,7 @@ one_commit = true
 tools_timeout_seconds = 30
 # Whether a session a person drives that changed files is told to run the checks before it finishes, by hooks `ns init` and `ns repository sync` install: true or false.
 before_finish = true
+
+[init]
+# Whether `ns init` writes a change request template and issue forms in a repository that has none: true or false; false leaves them out for good.
+templates = true
