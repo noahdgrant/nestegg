@@ -1,7 +1,7 @@
 {
   "id": "transfer-matcher",
   "name": "Transfer matcher",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Finds money moved between your own accounts that was imported from both accounts' CSVs, and merges the two entries into one transfer so it isn't counted twice.",
   "kinds": [
     "job",

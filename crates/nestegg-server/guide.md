@@ -105,7 +105,7 @@ A plugin is a folder in the config folder's `plugins/`, holding `manifest.json`,
 | `nestegg.db.get/put/delete(collection, key[, value])`, `nestegg.db.list(collection)` | The plugin's own JSON documents. Changes are undoable. |
 | `nestegg.log(...)` | Shown in command output under `logs`. |
 
-Everything a plugin does during one request shares that request's group, so one undo reverts it.
+Everything a plugin does during one request shares that request's group, so one undo reverts it. An import and what plugins do in reaction to it are also saved together: if the import fails, nothing is saved. An error thrown by `plugin.onEvent` doesn't stop the import; it is reported under `plugin_errors`.
 
 **Upgrading stored data.** When the plugin loads and its saved data is older than the manifest's `data_version`, Nestegg runs `plugin.migrate(from, to)` once, before anything else, as one undo group. Data from before the plugin had a `data_version` is version 0. If `migrate` throws, everything it changed is rolled back and the plugin doesn't load; the error shows in `nestegg check`. A new install with no data starts at `data_version` without migrating. Undoing a migration's group brings the old data back, and the next load upgrades it again. Collections starting with `_` are Nestegg's (`nestegg.db.get("_nestegg", "data_version")` reads the version); plugins can't write them.
 
