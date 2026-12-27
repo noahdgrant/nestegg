@@ -185,6 +185,119 @@ fn undo_reverses_an_import_and_everything_plugins_did_with_it() {
     assert_eq!(n, 0);
 }
 
+/// How often the book in this file was saved: SQLite counts it in the header.
+fn saves(book: &std::path::Path) -> u32 {
+    let header = std::fs::read(book).unwrap();
+    u32::from_be_bytes(header[24..28].try_into().unwrap())
+}
+
+/// A host with the default plugins on a book in a file, and one account.
+fn host_on_file(dir: &std::path::Path) -> (PathBuf, Host, i64) {
+    let plugins = dir.join("plugins");
+    install_defaults(&plugins).unwrap();
+    let path = dir.join("book.sqlite");
+    let mut host = Host::load(Book::open(&path).unwrap(), &plugins, &Default::default()).unwrap();
+    assert!(host.problems.is_empty(), "{:?}", host.problems);
+    let chq = id(&act(
+        &mut host,
+        json!({"action": "account.create", "name": "Chequing", "kind": "asset"}),
+    ));
+    (path, host, chq)
+}
+
+#[test]
+fn an_import_and_what_plugins_do_with_it_are_saved_once() {
+    let dir = TempDir::new("one-save");
+    let (path, mut host, chq) = host_on_file(&dir.0);
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+    let before = saves(&path);
+    let out = host
+        .import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
+        .unwrap();
+    assert!(out.changed);
+    assert_eq!(saves(&path), before + 1);
+
+    // The same from the action that an agent or a plugin can use.
+    act(
+        &mut host,
+        json!({"action": "import.rows", "account_id": chq, "file_name": "x", "parser": "manual",
+               "rows": [{"date": "2026-12-01", "amount_cents": -100},
+                        {"date": "2026-12-02", "amount_cents": -200}]}),
+    );
+    assert_eq!(saves(&path), before + 2);
+    drop(host);
+
+    let mut book = Book::open(&path).unwrap();
+    let count = |book: &Book, what: &str| {
+        book.query(&format!("SELECT COUNT(*) AS n FROM {what}"))
+            .unwrap()
+            .rows[0]["n"]
+            .clone()
+    };
+    assert_eq!(count(&book, "transactions"), 6);
+    assert_eq!(count(&book, "import_review_pending"), 6);
+    // One undo for each import: its rows, the review queue, the saved mapping.
+    book.undo(&Ctx::user(), UndoTarget::Last).unwrap();
+    assert_eq!(count(&book, "transactions"), 4);
+    assert_eq!(count(&book, "import_review_pending"), 4);
+    book.undo(&Ctx::user(), UndoTarget::Last).unwrap();
+    assert_eq!(count(&book, "transactions"), 0);
+    assert_eq!(count(&book, "plugin_data"), 0);
+}
+
+#[test]
+fn an_import_that_fails_in_the_middle_saves_nothing() {
+    let dir = TempDir::new("failed-import");
+    let (path, mut host, chq) = host_on_file(&dir.0);
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+    let before = std::fs::read(&path).unwrap();
+    // The parser has saved the mapping by the time it reads the third row.
+    let broken = NOV.replace("-64.20", "sixty");
+    let err = host
+        .import_file(
+            Ctx::user(),
+            chq,
+            "generic-csv",
+            "nov.csv",
+            &broken,
+            mapping.clone(),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("sixty"), "{err}");
+    assert!(std::fs::read(&path).unwrap() == before, "the book changed");
+
+    let out = host
+        .import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
+        .unwrap();
+    assert_eq!(out.result.result["created"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn a_plugin_that_fails_to_react_is_reported_and_the_import_is_kept() {
+    let dir = TempDir::new("failed-reaction");
+    write_plugin(
+        &dir.0.join("plugins"),
+        "clumsy",
+        json!({"id": "clumsy", "name": "Clumsy", "events": ["transaction.imported"]}),
+        "plugin.onEvent = () => { throw new Error('oops'); };",
+    );
+    let (path, mut host, chq) = host_on_file(&dir.0);
+    let mapping = json!({"mapping": {"date": "Date", "amount": "Amount", "payee": "Description"}});
+    let out = host
+        .import_file(Ctx::user(), chq, "generic-csv", "nov.csv", NOV, mapping)
+        .unwrap();
+    assert_eq!(out.plugin_errors.len(), 1);
+    assert_eq!(out.plugin_errors[0].plugin_id, "clumsy");
+    drop(host);
+    let rows = Book::open(&path)
+        .unwrap()
+        .query("SELECT COUNT(*) AS n FROM import_review_pending")
+        .unwrap()
+        .rows;
+    assert_eq!(rows[0]["n"], 4);
+}
+
 #[test]
 fn parser_explains_missing_mapping() {
     let (_d, mut host, chq, _, _, _) = setup("nomap");

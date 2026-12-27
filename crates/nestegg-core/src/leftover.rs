@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode};
@@ -142,10 +143,13 @@ struct Staged {
 
 impl Staged {
     fn new(dir: &Path) -> Result<Self> {
-        let mut n = 0;
+        // A name is never used twice in one process. A sweep opens a lock by its
+        // name first and locks it then, and by that time the name must not mean
+        // the copies of a later check.
+        static NEXT: AtomicU32 = AtomicU32::new(0);
         loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
             let stem = dir.join(format!("checking-{}-{n}", std::process::id()));
-            n += 1;
             let lock = with_suffix(&stem, ".lock");
             let file = match fs::File::create_new(&lock) {
                 Ok(f) => f,
@@ -323,4 +327,29 @@ fn damaged(e: &rusqlite::Error) -> bool {
         e.sqlite_error_code(),
         Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sweep_that_is_late_leaves_the_next_check_alone() {
+        let dir = std::env::temp_dir().join(format!("nestegg-late-sweep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let first = Staged::new(&dir).unwrap();
+        // A sweep that has found the first check's lock, but not locked it yet.
+        let lock = first.book.with_extension("lock");
+        let found = fs::File::open(&lock).unwrap();
+        drop(first);
+        let second = Staged::new(&dir).unwrap();
+        fs::write(&second.book, "copy").unwrap();
+        found.try_lock().unwrap();
+        remove_copies(&lock.with_extension("sqlite"));
+        assert_eq!(fs::read(&second.book).unwrap(), b"copy");
+        assert!(second.book.with_extension("lock").exists());
+        drop(second);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

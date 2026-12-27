@@ -1,9 +1,10 @@
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use chrono::{NaiveDate, Utc};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -116,6 +117,12 @@ pub struct Book {
     /// misses that a link was replaced. `None` when the path names no file,
     /// as for a book in memory.
     file: Option<(PathBuf, FileId)>,
+    /// How many units of work are open, one inside the other.
+    units: usize,
+    /// The file as it was when the outermost unit began.
+    before: Option<Stamp>,
+    /// Why the outermost unit can't be saved any more.
+    failed: RefCell<Option<String>>,
 }
 
 /// Which file a path leads to, to notice that another took its place.
@@ -139,6 +146,42 @@ fn file_id(path: &Path) -> std::io::Result<FileId> {
         let _ = meta;
         Ok(())
     }
+}
+
+/// What changes when another program writes into a file: its size and the time
+/// it was last written.
+#[cfg(unix)]
+type Stamp = (u64, i64, i64);
+/// Windows can report the time of an earlier write late, so this sees nothing.
+#[cfg(not(unix))]
+type Stamp = ();
+
+fn stamp(path: &Path) -> std::io::Result<Stamp> {
+    let meta = std::fs::metadata(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok((meta.len(), meta.mtime(), meta.mtime_nsec()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        Ok(())
+    }
+}
+
+/// Whether the disk or the memory failed, and not what was asked.
+fn storage_failed(e: &Error) -> bool {
+    matches!(e, Error::Sqlite(e) if matches!(
+        e.sqlite_error_code(),
+        Some(
+            ErrorCode::DiskFull
+                | ErrorCode::SystemIoFailure
+                | ErrorCode::OutOfMemory
+                | ErrorCode::CannotOpen
+                | ErrorCode::DatabaseCorrupt
+        )
+    ))
 }
 
 impl Book {
@@ -175,8 +218,18 @@ impl Book {
 
     fn init(mut conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", true)?;
+        // Write nothing to the book's file before a commit, however much one
+        // changes: until then others can read the book, and `end_unit` can tell
+        // that another program wrote to the file.
+        conn.pragma_update(None, "cache_spill", false)?;
         schema::migrate(&mut conn)?;
-        Ok(Book { conn, file: None })
+        Ok(Book {
+            conn,
+            file: None,
+            units: 0,
+            before: None,
+            failed: RefCell::new(None),
+        })
     }
 
     /// Refuse a change once the book's file was moved, replaced or deleted.
@@ -202,34 +255,33 @@ impl Book {
     // ---- actions -------------------------------------------------------
 
     pub fn apply(&mut self, ctx: &Ctx, action: Action) -> Result<Applied> {
-        self.check_file()?;
-        let mut tx = self.conn.savepoint()?;
-        let mut events = Vec::new();
-        let (result, inverse) = exec(&tx, &action, &mut events)?;
-        let change_id = log_change(
-            &tx,
-            ctx,
-            action.name(),
-            &serde_json::to_value(&action)?,
-            &inverse,
-        )?;
-        if ctx.dry_run {
-            tx.rollback()?;
-            Ok(Applied {
-                change_id: None,
-                dry_run: true,
-                result,
-                events: Vec::new(),
+        let out = self.all_or_nothing(!ctx.dry_run, |book| {
+            let mut events = Vec::new();
+            let (result, inverse) = exec(&book.conn, &action, &mut events)?;
+            let change_id = log_change(
+                &book.conn,
+                ctx,
+                action.name(),
+                &serde_json::to_value(&action)?,
+                &inverse,
+            )?;
+            Ok(if ctx.dry_run {
+                Applied {
+                    change_id: None,
+                    dry_run: true,
+                    result,
+                    events: Vec::new(),
+                }
+            } else {
+                Applied {
+                    change_id: Some(change_id),
+                    dry_run: false,
+                    result,
+                    events,
+                }
             })
-        } else {
-            tx.commit()?;
-            Ok(Applied {
-                change_id: Some(change_id),
-                dry_run: false,
-                result,
-                events,
-            })
-        }
+        });
+        self.noting(out)
     }
 
     /// Write a consistent copy of the book to `path` (which must not exist).
@@ -241,37 +293,103 @@ impl Book {
         Ok(())
     }
 
-    /// Start a preview: everything until `end_preview` is rolled back then.
-    /// Lets a whole request, including what plugins do in reaction, run as a
-    /// dry run.
-    pub fn begin_preview(&mut self) -> Result<()> {
-        self.conn.execute_batch("SAVEPOINT nestegg_preview")?;
-        Ok(())
-    }
-
     /// Start a unit of work that `end_unit` keeps or rolls back as a whole,
-    /// for work done step by step from outside, such as a plugin's data
-    /// migration.
+    /// for work done step by step from outside, such as an import with what
+    /// plugins do in reaction. Units can be inside one another, and only the end
+    /// of the outermost one saves.
+    ///
+    /// The outermost one first waits a few seconds for another program that is
+    /// saving, and until it ends others can read the book but not change it.
     pub fn begin_unit(&mut self) -> Result<()> {
-        self.conn.execute_batch("SAVEPOINT nestegg_unit")?;
-        Ok(())
-    }
-
-    /// Keep everything since `begin_unit`, or roll it all back.
-    pub fn end_unit(&mut self, keep: bool) -> Result<()> {
-        self.conn.execute_batch(if keep {
-            "RELEASE nestegg_unit"
+        if self.units > 0 {
+            self.check_unit()?;
+            self.conn.execute_batch("SAVEPOINT nestegg_unit")?;
         } else {
-            "ROLLBACK TO nestegg_unit; RELEASE nestegg_unit"
-        })?;
+            self.check_file()?;
+            // Immediate: SQLite waits for another program that is saving only
+            // when the first thing asked for is to write.
+            self.conn.execute_batch("BEGIN IMMEDIATE")?;
+            self.failed.replace(None);
+            self.before = self.file.as_ref().and_then(|(path, _)| stamp(path).ok());
+        }
+        self.units += 1;
         Ok(())
     }
 
-    /// Roll back everything since `begin_preview`.
-    pub fn end_preview(&mut self) -> Result<()> {
-        self.conn
-            .execute_batch("ROLLBACK TO nestegg_preview; RELEASE nestegg_preview")?;
+    /// Keep everything since `begin_unit`, or roll it all back. When keeping
+    /// fails, it is all rolled back too.
+    pub fn end_unit(&mut self, keep: bool) -> Result<()> {
+        self.units = self
+            .units
+            .checked_sub(1)
+            .ok_or_else(|| Error::invalid("no unit of work is open"))?;
+        if self.units > 0 {
+            if keep {
+                self.check_unit()?;
+                self.conn.execute_batch("RELEASE nestegg_unit")?;
+            } else if !self.conn.is_autocommit() {
+                self.conn
+                    .execute_batch("ROLLBACK TO nestegg_unit; RELEASE nestegg_unit")?;
+            }
+            return Ok(());
+        }
+        let saved = if keep { self.save() } else { Ok(()) };
+        // Also after a failed commit, which can leave the work waiting for
+        // another try. Later changes would then join it and not be saved.
+        if !self.conn.is_autocommit() {
+            self.conn.execute_batch("ROLLBACK")?;
+        }
+        saved
+    }
+
+    /// Commit the outermost unit, unless part of it is missing or the book is
+    /// no longer the one it was made to.
+    fn save(&self) -> Result<()> {
+        self.check_unit()?;
+        self.check_file()?;
+        if let Some((path, _)) = &self.file
+            && stamp(path).ok() != self.before
+            && !self.uses_log()?
+        {
+            return Err(Error::Io(format!(
+                "another program, such as a sync tool, wrote to {} while this was being saved, so \
+                 nothing of it was saved; check the book and try again",
+                path.display()
+            )));
+        }
+        Ok(self.conn.execute_batch("COMMIT")?)
+    }
+
+    /// Whether an older Nestegg has the book open, which can then write saved
+    /// changes from its log into the file at any time.
+    fn uses_log(&self) -> Result<bool> {
+        let mode: String = self
+            .conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+        Ok(mode == "wal")
+    }
+
+    /// Fail once a part of the open unit is lost, whoever was told about it: a
+    /// plugin may have ignored the error. After some failures SQLite has rolled
+    /// back the whole unit, and would save what comes next on its own.
+    fn check_unit(&self) -> Result<()> {
+        if let Some(why) = &*self.failed.borrow() {
+            return Err(Error::Io(format!(
+                "the book could not be read or written, so nothing of this was saved: {why}"
+            )));
+        }
         Ok(())
+    }
+
+    /// Note a failure of the disk in the open unit.
+    fn noting<T>(&self, out: Result<T>) -> Result<T> {
+        if let Err(e) = &out
+            && self.units > 0
+            && (storage_failed(e) || self.conn.is_autocommit())
+        {
+            self.failed.borrow_mut().get_or_insert(e.to_string());
+        }
+        out
     }
 
     /// Run `f` as one unit: if it fails, or `keep` is false (a dry run),
@@ -281,17 +399,12 @@ impl Book {
         keep: bool,
         f: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
     ) -> std::result::Result<T, E> {
-        self.conn
-            .execute_batch("SAVEPOINT nestegg_batch")
-            .map_err(Error::from)?;
+        self.begin_unit()?;
         let out = f(self);
-        let sql = if keep && out.is_ok() {
-            "RELEASE nestegg_batch"
-        } else {
-            "ROLLBACK TO nestegg_batch; RELEASE nestegg_batch"
-        };
-        self.conn.execute_batch(sql).map_err(Error::from)?;
-        out
+        let ended = self.end_unit(keep && out.is_ok());
+        let out = out?;
+        ended?;
+        Ok(out)
     }
 
     /// Reverse changes. Returns the ids of the changes undone.
@@ -299,33 +412,8 @@ impl Book {
     /// Undo restores the state recorded at the time of each change, so undoing
     /// an older change after later edits to the same record overwrites them.
     pub fn undo(&mut self, ctx: &Ctx, target: UndoTarget) -> Result<Vec<i64>> {
-        self.check_file()?;
-        let tx = self.conn.savepoint()?;
-        let ids = undo_targets(&tx, &target)?;
-        if ids.is_empty() {
-            return Err(Error::NothingToUndo);
-        }
-        // Newest first, each change's ops in reverse order.
-        for id in ids.iter().rev() {
-            let inverse_json: String = tx.query_row(
-                "SELECT inverse_json FROM changes WHERE id = ?1",
-                [id],
-                |r| r.get(0),
-            )?;
-            let ops: Vec<Inverse> = serde_json::from_str(&inverse_json)?;
-            for op in ops.iter().rev() {
-                apply_inverse(&tx, op)?;
-            }
-        }
-        let undo_id = log_change(&tx, ctx, "change.undo", &json!({ "changes": ids }), &[])?;
-        for id in &ids {
-            tx.execute(
-                "UPDATE changes SET undone_by = ?1 WHERE id = ?2",
-                params![undo_id, id],
-            )?;
-        }
-        tx.commit()?;
-        Ok(ids)
+        let out = self.all_or_nothing(true, |book| undo(&book.conn, ctx, &target));
+        self.noting(out)
     }
 
     // ---- reads ---------------------------------------------------------
@@ -400,6 +488,10 @@ impl Book {
 
     /// Run a single read-only SQL statement and return the rows as JSON.
     pub fn query(&self, sql: &str) -> Result<QueryResult> {
+        self.noting(self.run_query(sql))
+    }
+
+    fn run_query(&self, sql: &str) -> Result<QueryResult> {
         let mut stmt = self.conn.prepare(sql)?;
         if !stmt.readonly() {
             return Err(Error::NotReadOnly);
@@ -552,7 +644,7 @@ impl Book {
         collection: &str,
         key: &str,
     ) -> Result<Option<Value>> {
-        plugin_data_get(&self.conn, plugin_id, collection, key)
+        self.noting(plugin_data_get(&self.conn, plugin_id, collection, key))
     }
 
     /// Whether a plugin has stored any documents of its own (collections
@@ -571,6 +663,10 @@ impl Book {
         plugin_id: &str,
         collection: &str,
     ) -> Result<Vec<(String, Value)>> {
+        self.noting(self.list_plugin_data(plugin_id, collection))
+    }
+
+    fn list_plugin_data(&self, plugin_id: &str, collection: &str) -> Result<Vec<(String, Value)>> {
         let mut stmt = self.conn.prepare(
             "SELECT key, value_json FROM plugin_data WHERE plugin_id = ?1 AND collection = ?2 ORDER BY key",
         )?;
@@ -1598,6 +1694,33 @@ fn log_change(
         ],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+fn undo(conn: &Connection, ctx: &Ctx, target: &UndoTarget) -> Result<Vec<i64>> {
+    let ids = undo_targets(conn, target)?;
+    if ids.is_empty() {
+        return Err(Error::NothingToUndo);
+    }
+    // Newest first, each change's ops in reverse order.
+    for id in ids.iter().rev() {
+        let inverse_json: String = conn.query_row(
+            "SELECT inverse_json FROM changes WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        let ops: Vec<Inverse> = serde_json::from_str(&inverse_json)?;
+        for op in ops.iter().rev() {
+            apply_inverse(conn, op)?;
+        }
+    }
+    let undo_id = log_change(conn, ctx, "change.undo", &json!({ "changes": ids }), &[])?;
+    for id in &ids {
+        conn.execute(
+            "UPDATE changes SET undone_by = ?1 WHERE id = ?2",
+            params![undo_id, id],
+        )?;
+    }
+    Ok(ids)
 }
 
 fn undo_targets(conn: &Connection, target: &UndoTarget) -> Result<Vec<i64>> {

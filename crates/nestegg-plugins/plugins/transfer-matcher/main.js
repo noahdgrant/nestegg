@@ -22,9 +22,12 @@ function findPairs(ids, days = DAYS) {
   const unc = uncategorizedId();
   const only = ids === null ? "" : `AND t.transaction_id IN (${ids.map(Number).filter(Number.isInteger).join(",") || "NULL"})`;
   const rows = nestegg.query(`
-    WITH e AS (
+    -- Worked out once: SQLite would otherwise do it again for each new entry,
+    -- which takes a minute in a book of some years.
+    WITH entries AS MATERIALIZED (SELECT * FROM v_transactions),
+    e AS (
       SELECT t.transaction_id AS id, t.account_id, t.amount_cents, t.date, a.currency
-      FROM v_transactions t JOIN v_accounts a ON a.id = t.account_id
+      FROM entries t JOIN v_accounts a ON a.id = t.account_id
       WHERE t.category_id = ${unc} ${only}
     )
     SELECT e.id AS entry, c.transaction_id AS other, e.date, e.amount_cents,
@@ -32,7 +35,7 @@ function findPairs(ids, days = DAYS) {
            ABS(julianday(c.date) - julianday(e.date)) AS diff,
            c.category_id <> ${unc} AS other_is_transfer
     FROM e
-    JOIN v_transactions c
+    JOIN entries c
       ON c.account_id <> e.account_id AND c.amount_cents = -e.amount_cents
      AND c.transaction_id <> e.id
      AND ABS(julianday(c.date) - julianday(e.date)) <= ${d}

@@ -29,6 +29,10 @@ bank's id when the file has one, or else the date, amount, payee and position in
 New transactions wait in the review list with a suggested category. Approve them one at a time, or
 all the confident ones at once.
 
+An import is saved with everything plugins do with it, or not at all: when it fails, or the computer
+stops in the middle, the book is as it was before, and you can import the file again. If only a plugin
+fails, such as the one that suggests categories, the import is kept.
+
 When both sides of a transfer come in (a card payment shows up in the chequing CSV and the card's),
 Nestegg merges them into one transaction so it isn't counted twice.
 
@@ -111,7 +115,8 @@ a synced folder is safe only while one computer at a time uses the book:
 
 If the sync tool replaces a book that is open, close Nestegg and start it again. Until then it saves
 no more changes and says so, or, when the new copy was written into the same file, goes on with the
-new copy.
+new copy. On Linux and macOS, a change or an import that was being saved at that moment is not
+saved, and Nestegg says so.
 
 When Nestegg finds a `book.sqlite-wal` from an older version beside a book it doesn't belong to, it
 changes nothing and says what to do: close every Nestegg, check that `book.sqlite` is the copy you
@@ -122,7 +127,8 @@ book, as after a crash, its changes go into the book, and the book as it was bef
 One case Nestegg can't always tell from a crash: an older copy of the same book, made by an older
 version, put back beside its `book.sqlite-wal`. The changes in that file may then go into the copy
 without a message. The copy as you put it there is the `before-recovery` one in `backups`, which
-`nestegg restore` brings back.
+`nestegg restore` brings back. No copy is kept when `book.sqlite-wal` can be neither deleted nor
+emptied, as while another program holds it.
 
 ## Export
 

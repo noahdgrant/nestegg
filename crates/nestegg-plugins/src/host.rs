@@ -545,7 +545,8 @@ impl Host {
     /// Apply an action, then let plugins react to what happened. Everything
     /// done in one request shares a group, so it undoes together.
     pub fn apply(&mut self, ctx: Ctx, action: Action) -> Result<Outcome<Applied>> {
-        self.request(ctx, |h, ctx| Ok(h.shared.apply(ctx, action)?))
+        let whole = matches!(action, Action::ImportRows { .. });
+        self.request(ctx, whole, |h, ctx| Ok(h.shared.apply(ctx, action)?))
     }
 
     /// Run a plugin command, e.g. the review queue's `approve`.
@@ -556,7 +557,7 @@ impl Host {
         command: &str,
         args: Value,
     ) -> Result<Outcome<Value>> {
-        self.request(ctx, |h, _| {
+        self.request(ctx, false, |h, _| {
             let i = h.find(plugin_id)?;
             h.call(i, "command", json!({ "command": command, "args": args }))
         })
@@ -564,23 +565,34 @@ impl Host {
 
     /// Run one request: give it a group, deliver the events it causes, and for
     /// a dry run, roll back everything at the end, plugins' reactions included.
+    ///
+    /// With `whole`, the request and the reactions are saved together at the
+    /// end, or not at all when the request fails or the book can't be written. A
+    /// plugin that fails to react is only reported: a broken one must not keep
+    /// people from importing.
     fn request<T>(
         &mut self,
         ctx: Ctx,
+        whole: bool,
         f: impl FnOnce(&mut Self, &Ctx) -> Result<T>,
     ) -> Result<Outcome<T>> {
         let mut ctx = with_group(ctx);
         let preview = std::mem::take(&mut ctx.dry_run);
-        if preview {
-            self.shared.book.borrow_mut().begin_preview()?;
+        let unit = preview || whole;
+        if unit {
+            self.shared.book.borrow_mut().begin_unit()?;
         }
         self.begin(&ctx);
         let out = f(self, &ctx).map(|r| self.finish(r));
-        if preview {
-            *self.shared.group.borrow_mut() = None;
-            self.shared.book.borrow_mut().end_preview()?;
-        }
+        *self.shared.group.borrow_mut() = None;
+        let ended = if unit {
+            let keep = !preview && out.is_ok();
+            self.shared.book.borrow_mut().end_unit(keep)
+        } else {
+            Ok(())
+        };
         let mut out = out?;
+        ended?;
         if preview {
             out.dry_run = true;
             out.changed = false;
@@ -598,7 +610,7 @@ impl Host {
         text: &str,
         mut options: Value,
     ) -> Result<Outcome<Applied>> {
-        self.request(ctx, |h, ctx| {
+        self.request(ctx, true, |h, ctx| {
             let i = h.find(parser)?;
             if !h.plugins[i].manifest.kinds.iter().any(|k| k == "parser") {
                 return Err(Error::Plugin(format!("'{parser}' is not a parser plugin")));
