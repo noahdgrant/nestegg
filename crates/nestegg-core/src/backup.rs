@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, Local};
 use rusqlite::{Connection, OpenFlags};
 
-use crate::{Book, Error, Result, schema};
+use crate::{Book, Error, Result, leftover, schema};
 
 /// The folder that holds a book's backups.
 pub fn dir_for(book_path: &Path) -> PathBuf {
@@ -96,6 +96,13 @@ pub fn take(book: &Book, dir: &Path, note: Option<&str>) -> Result<PathBuf> {
 
 fn take_from(conn: &Connection, dir: &Path, note: Option<&str>) -> Result<PathBuf> {
     std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
+    let path = new_path(dir, note);
+    write_copy(conn, &path)?;
+    Ok(path)
+}
+
+/// A name in `dir` for a backup taken now, which no file has yet.
+pub(crate) fn new_path(dir: &Path, note: Option<&str>) -> PathBuf {
     let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
     let suffix = note.map(|n| format!("-{n}")).unwrap_or_default();
     let mut path = dir.join(format!("book-{stamp}{suffix}.sqlite"));
@@ -104,12 +111,13 @@ fn take_from(conn: &Connection, dir: &Path, note: Option<&str>) -> Result<PathBu
         path = dir.join(format!("book-{stamp}-{n}{suffix}.sqlite"));
         n += 1;
     }
-    write_copy(conn, &path)?;
-    Ok(path)
+    path
 }
 
-/// Write a complete copy of the book to `dest`, which must not exist.
+/// Write a complete copy of the book to `dest`, which must not exist. Refused
+/// once the book's file was replaced: a move removes that file after the copy.
 pub fn write_to(book: &Book, dest: &Path) -> Result<()> {
+    book.check_file()?;
     if dest.exists() {
         return Err(Error::invalid(format!(
             "{} already exists; choose a new file",
@@ -150,8 +158,14 @@ pub fn prune(dir: &Path, keep: usize) -> Result<Vec<PathBuf>> {
 /// backup taken, if any.
 pub fn open_upgrading(path: &Path, dir: &Path) -> Result<(Book, Option<PathBuf>)> {
     let mut taken = None;
+    leftover::settle(path)?;
     if path.exists() {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        // Not read-only: after a crash in the middle of a change, SQLite first
+        // has to write back what was there before.
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::default() - OpenFlags::SQLITE_OPEN_CREATE,
+        )?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version > 0 && version < schema::LATEST {
             taken = Some(take_from(
@@ -190,7 +204,7 @@ pub fn restore(book_path: &Path, from: &Path, dir: &Path) -> Result<Option<PathB
     } else {
         None
     };
-    for ext in ["-wal", "-shm"] {
+    for ext in ["-wal", "-shm", "-journal"] {
         remove_file_if_present(&with_suffix(book_path, ext))?;
     }
     std::fs::rename(&staged, book_path).map_err(|e| io(book_path, e))?;
@@ -228,8 +242,7 @@ fn check_restorable(path: &Path) -> Result<()> {
             )));
         }
     }
-    // Upgrade it now, so the restored book opens straight away. Closing the
-    // last connection folds the WAL back into the file.
+    // Upgrade it now, so the restored book opens straight away.
     drop(Book::open(path)?);
     Ok(())
 }
@@ -242,21 +255,21 @@ fn sibling(book_path: &Path, tag: &str) -> PathBuf {
     with_suffix(book_path, &format!(".{tag}"))
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(suffix);
     PathBuf::from(s)
 }
 
-fn remove_db(path: &Path) -> Result<()> {
+pub(crate) fn remove_db(path: &Path) -> Result<()> {
     remove_file_if_present(path)?;
-    for ext in ["-wal", "-shm"] {
+    for ext in ["-wal", "-shm", "-journal"] {
         remove_file_if_present(&with_suffix(path, ext))?;
     }
     Ok(())
 }
 
-fn remove_file_if_present(path: &Path) -> Result<()> {
+pub(crate) fn remove_file_if_present(path: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -264,6 +277,6 @@ fn remove_file_if_present(path: &Path) -> Result<()> {
     }
 }
 
-fn io(path: &Path, e: std::io::Error) -> Error {
+pub(crate) fn io(path: &Path, e: std::io::Error) -> Error {
     Error::Io(format!("{}: {e}", path.display()))
 }

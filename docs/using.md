@@ -93,6 +93,37 @@ folder's settings pick, or your usual book when they pick none, and can move it.
 window title says when the book or the settings are not your usual ones. An empty variable is an
 error.
 
+### A book in a synced folder
+
+Dropbox, OneDrive, Syncthing and the like copy whole files. They can't merge two copies of a book, so
+a synced folder is safe only while one computer at a time uses the book:
+
+- Close Nestegg, and any AI agent connected to it, on one computer. Wait until the sync has finished
+  on both, then open Nestegg on the other. If both changed the book, the sync tool keeps one copy
+  and puts the other aside as a "conflicted copy", or drops it. Nestegg can't bring the two together.
+- Run the same version of Nestegg on every computer. After an update, start it once on each, with the
+  book synced, before you go on. Versions up to 0.2.0 keep new changes in a second file,
+  `book.sqlite-wal`, while the book is open, which a sync tool can copy without the book.
+- After a crash or a power cut, start Nestegg once on that computer before you use the book on another.
+  A change cut off halfway is put right then, from a file beside the book, `book.sqlite-journal`. If
+  another copy takes the book's place before that, the file is applied to the wrong copy: changes in
+  that copy can be lost without a message, and no backup of it is made.
+
+If the sync tool replaces a book that is open, close Nestegg and start it again. Until then it saves
+no more changes and says so, or, when the new copy was written into the same file, goes on with the
+new copy.
+
+When Nestegg finds a `book.sqlite-wal` from an older version beside a book it doesn't belong to, it
+changes nothing and says what to do: close every Nestegg, check that `book.sqlite` is the copy you
+want, move `book.sqlite-wal` to another folder, and start again. When the file does belong to the
+book, as after a crash, its changes go into the book, and the book as it was before is kept in
+`backups` as `book-<time>-before-recovery.sqlite`.
+
+One case Nestegg can't always tell from a crash: an older copy of the same book, made by an older
+version, put back beside its `book.sqlite-wal`. The changes in that file may then go into the copy
+without a message. The copy as you put it there is the `before-recovery` one in `backups`, which
+`nestegg restore` brings back.
+
 ## Export
 
 ```sh

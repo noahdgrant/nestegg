@@ -28,6 +28,15 @@ pub enum Error {
     )]
     BookGone(String),
 
+    #[error(
+        "the book {book} was replaced or removed from outside while older changes to it were still \
+         waiting in {changes}, and they don't belong to what is there now; nothing was changed. \
+         Close every Nestegg, check that {book} is the copy you want, move {changes} to another \
+         folder, and start again. Keep that file until you have checked the book: this \
+         copy may lack changes in it"
+    )]
+    Replaced { book: String, changes: String },
+
     #[error("nothing to undo")]
     NothingToUndo,
 }
