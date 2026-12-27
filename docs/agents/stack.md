@@ -1,6 +1,6 @@
 # Stack
 
-What the repository is built with. Read by `ns-design-doc`.
+What the repository is built with. Read by `ns-sdlc-plan`.
 
 - **Language**: Rust, stable, edition 2024. One workspace in `crates/`, and a second one in `desktop/`.
 - **The book**: SQLite.

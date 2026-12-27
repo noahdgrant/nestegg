@@ -32,3 +32,35 @@ It shows the new version.
 ## Roll back
 
 There is no way back for what people installed, or for a version on crates.io: `cargo yank` only keeps new projects from picking it. A schema upgrade is not undone by an older version either; Nestegg backs the book up before one. So the fix is a new release, and what is checked beforehand is the pull request that brings the change in.
+
+## Needs authorization
+
+Claude Code asks before a session runs one of these. A line is how a command starts. The list catches a mistake and does not cover every spelling, so a command that is not on it still needs the authorization above when it deploys, publishes or rolls back.
+
+```guarded
+cargo publish
+cargo yank
+gh workflow run release*
+gh release create
+gh release edit
+gh release upload
+gh release delete
+gh release delete-asset
+git tag v*.*.*
+git tag -a
+git tag -f
+git tag -d
+git push origin v*.*.*
+git push origin +v*.*.*
+git push origin :v*.*.*
+git push origin * v*.*.*
+git push origin tag
+git push origin *refs/tags/*
+git push --tags
+git push origin --tags
+git push origin * --tags
+git push --follow-tags
+git push origin --follow-tags
+git push origin * --follow-tags
+merge: release-please--*
+```

@@ -3,15 +3,18 @@
     "NESTEGG_BOOK": "/tmp/nestegg-dev/book.sqlite",
     "NESTEGG_CONFIG": "/tmp/nestegg-dev/config"
   },
-  "permissions": {
-    "deny": [
-      "Read(~/.local/share/nestegg/**)",
-      "Edit(~/.local/share/nestegg/**)",
-      "Read(~/.config/nestegg/**)",
-      "Edit(~/.config/nestegg/**)"
-    ]
-  },
   "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "command -v ns >/dev/null 2>&1 && ns hook run pre-tool || true",
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash"
+      }
+    ],
     "SessionStart": [
       {
         "hooks": [
@@ -21,6 +24,34 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "command -v ns >/dev/null 2>&1 && ns hook run finish || true",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "command -v ns >/dev/null 2>&1 && ns hook run prompt || true",
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Read(~/.local/share/nestegg/**)",
+      "Edit(~/.local/share/nestegg/**)",
+      "Read(~/.config/nestegg/**)",
+      "Edit(~/.config/nestegg/**)"
     ]
   }
 }
