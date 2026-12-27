@@ -1,0 +1,34 @@
+name: Feature or change
+description: Something you want to be able to do, or work that has to be done
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Say what you want and why, in your own words. How it is built is decided later. Leave out what you do not know. This page is public: use made-up accounts and figures.
+
+        Nestegg [does not](https://github.com/noahdgrant/nestegg#what-it-doesnt-do) sync, log in to a bank, run on a phone, do taxes or remind you of bills. A new page or bank format can be a [plugin](https://github.com/noahdgrant/nestegg/blob/main/docs/plugins.md) of your own.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What can someone not do, or put up with, today?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Proposed outcome
+      description: What is different for them once it is done?
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints
+      description: What must it keep to, and what is ruled out?
+  - type: textarea
+    id: questions
+    attributes:
+      label: Open questions
+      description: What has nobody answered yet?
