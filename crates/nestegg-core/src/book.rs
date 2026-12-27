@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::actions::{Action, Body, Event, ImportRow, TxnInput};
 use crate::error::{Error, Result};
+use crate::leftover;
 use crate::model::{Account, AccountKind, Posting, Transaction, check_currency};
 use crate::schema;
 
@@ -143,8 +144,9 @@ fn file_id(path: &Path) -> std::io::Result<FileId> {
 impl Book {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
+        leftover::settle(path)?;
         let conn = Connection::open(path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        leftover::leave_wal(&conn)?;
         let mut book = Self::init(conn)?;
         let path =
             std::path::absolute(path).map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
@@ -180,12 +182,16 @@ impl Book {
     /// Refuse a change once the book's file was moved, replaced or deleted.
     /// SQLite would go on writing to the old file, and the change would be
     /// lost when this book closes.
-    fn check_file(&self) -> Result<()> {
+    pub(crate) fn check_file(&self) -> Result<()> {
         let Some((path, opened)) = &self.file else {
             return Ok(());
         };
         match file_id(path) {
-            Ok(now) if now == *opened => Ok(()),
+            // Another copy may have been written into the same file. SQLite
+            // notices by its count of changes, which can be the same in two
+            // copies, and would then write back the pages it remembers. Have
+            // it forget them, so the change is made to what is there now.
+            Ok(now) if now == *opened => Ok(self.conn.execute_batch("PRAGMA shrink_memory")?),
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 Err(Error::Io(format!("{}: {e}", path.display())))
             }

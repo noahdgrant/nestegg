@@ -353,6 +353,29 @@ mod tests {
         assert_eq!(settings::book(&config).unwrap(), None);
     }
 
+    // Windows keeps a file that a program has open, so it is never replaced there.
+    #[cfg(unix)]
+    #[test]
+    fn a_book_that_was_replaced_is_not_moved_and_its_replacement_is_kept() {
+        let d = temp("replaced");
+        let config = d.join("config");
+        let from = d.join("old/book.sqlite");
+        let mut book = backups::open_book(&from, &config, backups::When::Starting).unwrap();
+        let theirs = d.join("theirs.sqlite");
+        std::fs::copy(&from, &theirs).unwrap();
+        let bytes = std::fs::read(&theirs).unwrap();
+        std::fs::rename(&theirs, &from).unwrap();
+
+        let p = plan(&from, d.join("new").to_str().unwrap()).unwrap();
+        let err = carry_out(&p, &mut book, &config).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("was moved, replaced"),
+            "{err:#}"
+        );
+        assert_eq!(std::fs::read(&from).unwrap(), bytes);
+        assert!(!d.join("new/book.sqlite").exists());
+    }
+
     #[test]
     fn folders_must_be_full_paths() {
         let current = PathBuf::from("/tmp/x/book.sqlite");

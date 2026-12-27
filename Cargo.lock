@@ -1019,6 +1019,7 @@ dependencies = [
  "nestegg-gnucash",
  "nestegg-plugins",
  "nestegg-server",
+ "rusqlite",
  "serde",
  "serde_json",
  "tokio",
