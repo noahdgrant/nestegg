@@ -1,0 +1,2 @@
+# A blank issue would skip the bug form's warning against real account data.
+blank_issues_enabled: false

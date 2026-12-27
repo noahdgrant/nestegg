@@ -1,0 +1,65 @@
+name: Bug report
+description: Something in Nestegg does not work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > [!WARNING]
+        > **This page is public. Never put real account data here.** No book (`book.sqlite`), backup or bank file, and no real names of accounts, payees, amounts or account numbers, also not in a screenshot or an error message. Show the problem in a new book with made-up figures, or replace what is real before you paste it.
+
+        Say what you saw, in your own words. Write "Unknown" where you do not know, and do not guess.
+  - type: textarea
+    id: happens
+    attributes:
+      label: What happens
+      description: If a figure is wrong or records are missing, say so first, and copy the book's `backups` folder somewhere else now, because Nestegg keeps only the newest 10.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The steps or commands that show it, with made-up accounts and figures.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and computer
+      description: What `nestegg --version` prints, or the version you installed, and Windows, macOS or Linux.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it happens
+      multiple: true
+      options:
+        - Desktop app
+        - Browser, with nestegg serve
+        - Command line
+        - AI agent, with nestegg mcp
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Messages or screenshots, with everything real taken out.
+  - type: textarea
+    id: since
+    attributes:
+      label: Since when
+      description: The version, change or date it started with.
+  - type: checkboxes
+    id: no-real-data
+    attributes:
+      label: No real data
+      options:
+        - label: Everything in this report, screenshots too, is made up or has the real names, amounts and account numbers taken out.
+          required: true
